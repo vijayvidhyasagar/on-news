@@ -107,7 +107,7 @@ A quick command-line smoke test:
 ```bash
 BASE="https://<user>.github.io/<repo>"
 
-for path in / /studio.html /assets/app.js /assets/studio.js \
+for path in / /studio.html /assets/app.js /assets/studio.js /assets/speech-text.js \
             /assets/on_news_bgm.flac /data/news-ta.json /data/fallback-ta.json; do
   printf '%s  %s\n' "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$path")" "$path"
 done
@@ -275,7 +275,7 @@ If a deploy looks stale:
 - [ ] Pages source is **Deploy from a branch**, branch `main`, folder **/ (root)**.
 - [ ] `.nojekyll` exists at the repository root.
 - [ ] `index.html` and `studio.html` return `200`.
-- [ ] `assets/app.js`, `assets/studio.js`, `assets/model.glb`, and `assets/on_news_bgm.flac` return `200`.
+- [ ] `assets/app.js`, `assets/studio.js`, `assets/speech-text.js`, `assets/model.glb`, and `assets/on_news_bgm.flac` return `200`.
 - [ ] `data/news-<lang>.json` exists for all eight languages.
 - [ ] The BGM response is an audio MIME type, not `application/octet-stream`.
 - [ ] The site works at the project URL (`/<repo>/`), not just at a domain root.
@@ -288,8 +288,32 @@ If a deploy looks stale:
 - [ ] The studio opens on English with no `?lang=` and switches with `?lang=ta` (or another channel).
 - [ ] The studio loads headlines and **Go live** starts the broadcast.
 - [ ] Background music starts with the broadcast and pauses with Play/Pause.
+- [ ] Speech reads dotted initials (`T.V.K`, `C. Sadanandan`, `p.m.`) as one sentence without a mid-sentence pause.
 - [ ] `?music=0`, `?musicVolume=0.25`, and `?speechVolume=0.8` behave as documented.
-- [ ] The operator panel opens on click or `C` and fits at 1600×900 and 390×844.
+- [ ] The anchor, story/next cards, and image screen can each be hidden and shown without stopping the broadcast.
+- [ ] `?anchor=0`, `?cards=0`, and `?screen=0` restore the hidden layers on reload.
+- [ ] With `?green=1` and **Image screen** checked, the wall screen stays visible; `?green=1&screen=0` hides it.
+- [ ] The operator panel opens on click or `C`, shows **Quick presets**, **Features**, the optional feature sections, **Broadcast**, **Voice & audio**, **Presenter**, **Story graphics**, **Arrange**, and **Playback**, and each preset (Full studio, Graphics only, Presenter only, Green key, Green + screen) applies the expected layers.
+- [ ] The **Features** group shows all twelve checkboxes; each one writes its URL flag, and disabling it restores the original broadcast without a reload.
+- [ ] `?stream=1` auto-starts, hides cursor/status, ignores stage clicks, and still opens the panel with `C`.
+- [ ] Manual override pushes a bottom breaking bar, mirrors the headline/source/summary, replaces the ticker, reads the localized cue plus headline/summary in the channel voice, and **Clear** restores the current story; `obreak=1` restores it on reload.
+- [ ] Pause/Play controls override speech, Push again re-reads edited copy, no story advances under the banner, and all eight channels use their matching voice.
+- [ ] **Override desk** holds multiple topics: each card keeps its text and image/video, **On air** shows the media on the wall screen and reads it, the photo holds for 8 seconds or the video plays once on the enlarged stage after the read, **Full screen + audio** adds the video's sound, Pause/Play freezes/resumes that media, the panel tucks away so the enlarged media and its Close button are reachable, and `Esc`/ **Close** dismisses it.
+- [ ] Desk text survives a reload, uploaded media survives through IndexedDB, `otopic` reopens the active card, the 12-topic limit is enforced, and mobile sees the desk without horizontal overflow.
+- [ ] `?duck=1` lowers the music under speech and restores it on pause/story end; `duckVolume` changes the depth.
+- [ ] Branding updates the name, tagline, accent, logo/fallback, watermark, and photo watermark; invalid colours or image URLs are ignored safely.
+- [ ] Rundown reorder/pin/remove and per-story hold work; `tickerSpeed` and `hold` survive a reload.
+- [ ] Lower-third templates, subtitle styles, full-bleed photo, QR/social card, sponsor preview, offline preview, and look presets all render, and photo mode clears the wall screen while green-screen/bare/Arrange keep it out of the capture.
+- [ ] Sponsor insertion appears after the configured number of stories, and pausing during the bumper waits for Play before advancing.
+- [ ] A failed feed with `offline=1` shows the technical-difficulty card and clears it when the feed recovers; `offline=0` shows no card.
+- [ ] **Arrange on stage** shows all eight frames (presenter, story card, image screen, next card, subtitles, ticker, top bar, watermark); the target picker and frame clicks switch targets, dragging moves each graphic, and corner handles resize it.
+- [ ] Story-card, next-card, and subtitle resizing changes width so text reflows instead of cropping or scaling; the ticker resizes by height, and the top bar and watermark scale uniformly. **Done**/`Esc` hides the editor.
+- [ ] Layers hidden by a toggle, and an empty subtitle, still appear while arranging for placement, then return to their broadcast visibility on exit.
+- [ ] Arrow-key nudging works, `Shift`+arrow resizes, the Guides toggle hides/shows the safe areas, and Reset placement clears all eight free offsets.
+- [ ] `modelX/Y/Scale`, `cardX/Y/Scale`, `screenX/Y/Scale`, `nextX/Y/Scale`, `subtitleX/Y/Scale`, `tickerX/Y/Scale`, `topbarX/Y/Scale`, and `watermarkX/Y/Scale` survive a reload, and **Copy studio link** reproduces the same placement.
+- [ ] The panel header and close button work, and the panel body scrolls to every control at 1600×900, 500×758, and 500×560.
+- [ ] On a phone-width preview the wall screen and next card remain available, and the main-page player exposes timing, speed, stop, and settings.
+- [ ] The voice settings popover stays inside the viewport and scrolls on a short screen.
 - [ ] No console errors on load.
 
 ### Automation
@@ -409,7 +433,7 @@ curl -sI https://<user>.github.io/<repo>/assets/on_news_bgm.flac
 
 ---
 
-## 15. Current verification status (2026-12-07)
+## 15. Current verification status (2026-12-10)
 
 The build in this repository was verified with Python's static server and Firefox:
 
@@ -421,8 +445,28 @@ The build in this repository was verified with Python's static server and Firefo
 - A simulated GitHub Pages subpath (`/on/`) loads every asset with relative URLs.
 - A simulated custom domain with no API (`/api/news` → 404) falls back to snapshots and renders.
 - The studio BGM starts/pauses with the broadcast, the music toggle and `M` work, and speech/music volumes apply independently.
-- URL parameters (`music`, `musicVolume`, `speechVolume`, `lang`, `shot`, `static`, `autoplay`, `controls`) survive a reload.
+- Green-screen mode keeps the image screen when **Image screen** is checked; only the set, floor, grid, watermark, and screen glow are removed. `?green=1&screen=0` hides the screen.
+- The operator panel is grouped into Quick presets, Features, and the optional feature sections, followed by Broadcast, Voice & audio, Presenter, Story graphics, Arrange, and Playback, with a fixed header, close button, and scroll body; the five presets and Reset layout produce the expected layers and URL state.
+- All twelve optional features have an operator-panel enable/disable checkbox and a URL flag: `stream`, `override`, `duck`, `brand`, `rundown`, `templates`, `photo`, `qr`, `sponsor`, `offline`, `substyle`, and `looks`. They default to off, so existing studio links keep the original broadcast; a 33-check Firefox suite covered toggles, URL state, override push/clear, branding, templates/subtitles, QR/sponsor/offline previews, rundown reordering, photo mode, look presets, round-trip restore, mobile layout, and zero runtime errors.
+- Music ducking was measured with real speech: the BGM sat at `0.30`, dropped to `0.054` while speaking (`0.30 × 0.18`), returned to `0.30` on pause, and dropped again on resume. Turning the feature off left the music at `0.30` during speech, and toggling it at runtime changed the level immediately.
+- The sponsor bumper inserted itself through the normal story-advance path: with `sponsorEvery=1` it appeared between stories, and with `sponsorEvery=3` the first two transitions stayed clean. Pausing during a bumper kept the next story waiting until Play.
+- With `offline=1`, a simulated feed failure showed the configured card and a successful reload cleared it; with `offline=0` no card appeared.
+- The manual override showed its bottom breaking bar with the configured headline, source, summary, and ticker, cleared back to the current story, and restored from `obreak=1` on reload.
+- Override TTS was verified in all eight channels (`ta`, `en`, `hi`, `te`, `ml`, `kn`, `bn`, `mr`): each read the localized breaking cue plus the headline and summary through an utterance tagged with the matching `*-IN` language, while the banner stayed on air and the story index did not advance. A 57-check Firefox suite covered the language matrix, push mid-broadcast, re-read on a second push, clear restoring normal speech, pause/resume restarting the override chunk, disabling the feature, `stream=1` + `obreak=1` auto-read, all-features smoke state, desktop/mobile layout, and zero runtime errors.
+- The **Override desk** was verified in a 44-check Firefox suite: tab/add/reorder/remove, per-topic fields, wall-screen image and video during the read, the enlarged photo holding 8 seconds and closing, the enlarged video playing once (muted by default), the audio checkbox routing sound, Pause/Play freezing and resuming the photo hold, media-only topics, no duplicate replay, `otopic` restore, the legacy quick override remaining media-free, the 12-topic limit, and a 500px phone layout with no overflow.
+- A 14-check lifecycle regression suite re-confirmed legacy override speech, pause/resume, clear-to-story, normal story advance, `stream=1` + `obreak=1` auto-read, the disabled audio checkbox without a video, and wall-media priority when a topic has both an image and a video.
+- A production-readiness browser audit (**85/85** checks at 1440×900, 820×600, and 500×674) re-confirmed no runtime, CSP, console, rejection, or resource errors; no horizontal overflow or panel clipping; the 12-topic limit; the operator panel fits at every size; long text/URL wrapping; image and video stages load with an unobstructed Close button; the 2-second video closes itself; the post-read stage waits for the read, then the portrait photo holds 8 seconds and closes; the panel tucks away and no operator toast covers the media; and desk text plus remote URLs survive a reload.
+- A **15/15** lifecycle regression used trusted browser clicks to re-confirm legacy override push/clear with no media stage, topic reordering, wall media, `otopic` restore, and **Full screen + audio** playing the enlarged video with sound. When a browser blocks audible autoplay, the stage falls back to muted playback and exposes the native controls instead of freezing on a still frame.
+- Local CSP was checked for the desk: `img-src` includes `blob:` for uploaded photos and `media-src` allows `https:` for remote videos, so the enlarged stage works with both uploads and portable URLs.
+- Real-engine speech (not a stub) confirmed `speechSynthesis.speaking` during the override, music ducking to `0.054` under it, silence and music restoration on Pause, and a fresh ducked utterance on Play.
+- An 18-check feature regression suite re-confirmed URL round-trip and reload for the 12 flags/settings, branding, QR, sponsor and offline previews, sponsor insertion between stories, offline card on feed failure, look-preset ownership, and a clean normal broadcast; the Arrange picker still exposes all eight targets and the localized banner fits a 500px viewport without overflow.
+- Feature layout was checked at 1440×900 and 500×674: the breaking bar sits above the ticker without covering the presenter's face, the sponsor bumper hides the lower third and subtitles, the QR card sits above the mobile subtitle instead of over it, the photo watermark clears the clock, and the mobile panel fits the viewport with all twelve checkboxes.
+- A manual lower-third template, subtitle style, or accent change drops the selected look preset, and the change survives a reload instead of being overwritten by the old `look=` value.
+- Arrange mode regression suite passed 25/25 after the feature work: eight frames, drag/resize, text reflow, URL round-trip, hidden-layer editing, preset restore, and mobile toolbar layout all still passed.
+- Core URL state still survives a reload: `modelX/Y/Scale`, `cardX/Y/Scale`, `screenX/Y/Scale`, `nextX/Y/Scale`, `subtitleX/Y/Scale`, `tickerX/Y/Scale`, `topbarX/Y/Scale`, `watermarkX/Y/Scale`, `music`, `musicVolume`, `speechVolume`, `lang`, `shot`, `static`, `autoplay`, and `controls`, plus every new feature flag and setting listed above.
+- At a 500px-wide Arrange preview the two-row toolbar and full target picker still fit, all eight frames remained reachable, and there was no horizontal overflow.
 - No horizontal overflow at 1600×900 or 390×844; the operator panel fits both.
+- At 500×758 and 500×560 the studio panel scrolls to every section, and the wall screen plus next card stay visible. At 500×560 the main-page voice settings popover stays fully on-screen.
 - Live mode (`server.py`) serves `/api/news` and `/api/health` for all eight languages.
 
 The workspace has no Git binary, so the changes are not committed here. Commit and push from a machine with Git to publish.

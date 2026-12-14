@@ -20,6 +20,15 @@
       <span class="studio-grid"></span>
     </div>
 
+    <!-- Full-bleed photo mode. This is a separate background layer so the
+         3D anchor stays in front and the inset wall screen can be replaced
+         without touching its compositing rules. -->
+    <figure class="studio-photo" id="studioPhoto" aria-hidden="true">
+      <img class="photo-image" id="photoImage" alt="" decoding="async" referrerpolicy="no-referrer">
+      <span class="photo-scrim"></span>
+      <span class="photo-brand" id="photoBrand">ON</span>
+    </figure>
+
     <!-- Right-side broadcast screen. It sits behind the presenter, so the
          anchor walks in front of it like a real studio wall display. -->
     <aside class="studio-wall-screen" id="studioWallScreen" aria-hidden="true">
@@ -33,6 +42,7 @@
           </div>
           <figure class="screen-media">
             <img class="screen-image" id="screenImage" alt="" decoding="async" referrerpolicy="no-referrer">
+            <video class="screen-video" id="screenVideo" muted loop playsinline preload="metadata" hidden></video>
             <span class="screen-fallback">
               <span class="screen-glyph" id="screenGlyph">O</span>
               <span class="screen-wordmark">ON</span>
@@ -73,12 +83,13 @@
     <div class="studio-vignette" aria-hidden="true"></div>
 
     <!-- Top bar -->
-    <header class="studio-topbar">
+    <header class="studio-topbar" id="studioTopbar">
       <div class="studio-brand">
         <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+        <img class="brand-logo" id="brandLogo" alt="" decoding="async" referrerpolicy="no-referrer" hidden>
         <span class="studio-brand-text">
-          <strong>ON</strong>
-          <small>நேரலை செய்திகள்</small>
+          <strong id="brandName">ON</strong>
+          <small id="brandTag">நேரலை செய்திகள்</small>
         </span>
         <span class="studio-live" id="studioLive">
           <span class="live-dot" aria-hidden="true"></span>
@@ -115,7 +126,7 @@
     </aside>
 
     <!-- Ticker -->
-    <footer class="studio-ticker">
+    <footer class="studio-ticker" id="studioTicker">
       <span class="ticker-label">ON</span>
       <div class="ticker-track"><span class="ticker-run" id="tickerRun"></span></div>
     </footer>
@@ -124,7 +135,46 @@
          reading; it is text-only and never receives pointer events. -->
     <p class="studio-subtitle" id="studioSubtitle" aria-live="off"></p>
 
-    <div class="studio-watermark" aria-hidden="true">ON · LIVE</div>
+    <div class="studio-watermark" id="studioWatermark" aria-hidden="true">ON · LIVE</div>
+
+    <!-- Manual breaking / override banner. It is only shown while an override
+         is active, so the normal lower third is untouched. -->
+    <div class="studio-breaking" id="studioBreaking" aria-hidden="true">
+      <span class="breaking-flag" id="breakingFlag">BREAKING</span>
+      <div class="breaking-copy">
+        <span class="breaking-source" id="breakingSource">ON Newsroom</span>
+        <p class="breaking-headline" id="breakingHeadline"></p>
+        <p class="breaking-summary" id="breakingSummary"></p>
+      </div>
+    </div>
+
+    <!-- QR / social follow card. -->
+    <aside class="studio-social" id="studioSocial" aria-hidden="true">
+      <div class="social-qr" id="socialQr">
+        <span class="social-qr-grid" id="socialQrGrid" aria-hidden="true"></span>
+        <img class="social-qr-image" id="socialQrImage" alt="" decoding="async" referrerpolicy="no-referrer" hidden>
+      </div>
+      <div class="social-copy">
+        <span class="social-label">FOLLOW ON</span>
+        <strong class="social-handle" id="socialHandle">@ONNews</strong>
+        <span class="social-note" id="socialNote">Scan for the latest headlines</span>
+      </div>
+    </aside>
+
+    <!-- Sponsor bumper, shown between stories when the slot is enabled. -->
+    <aside class="studio-sponsor" id="studioSponsor" aria-hidden="true">
+      <span class="sponsor-label">SPONSORED BY</span>
+      <img class="sponsor-image" id="sponsorImage" alt="" decoding="async" referrerpolicy="no-referrer" hidden>
+      <p class="sponsor-text" id="sponsorText">Your brand here</p>
+    </aside>
+
+    <!-- Graceful offline / technical-difficulty card. -->
+    <div class="studio-offline" id="studioOffline" aria-hidden="true">
+      <span class="offline-mark" id="offlineMark">ON</span>
+      <span class="offline-pulse" aria-hidden="true"></span>
+      <h2 class="offline-title" id="offlineTitle">We are experiencing technical difficulties</h2>
+      <p class="offline-text" id="offlineText">We will be right back with the latest headlines.</p>
+    </div>
 
     <!-- Studio background music. Preload stays off so the 16 MB file is only
          fetched when the broadcast actually starts. -->
@@ -143,122 +193,553 @@
       </div>
     </div>
 
+    <!-- Direct-manipulation layout editor. It is only shown while Arrange
+         mode is on, so the broadcast itself never shows editing chrome. -->
+    <div class="layout-editor" id="layoutEditor" hidden>
+      <div class="layout-guides" id="layoutGuidesLayer" aria-hidden="true">
+        <span class="layout-guide layout-guide-title"></span>
+        <span class="layout-guide layout-guide-action"></span>
+        <span class="layout-guide layout-guide-center-v"></span>
+        <span class="layout-guide layout-guide-center-h"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-model" id="modelFrame" data-target="model">
+        <span class="layout-frame-label">Presenter</span>
+        <span class="layout-handle layout-handle-nw" data-resize="model" data-corner="nw"></span>
+        <span class="layout-handle layout-handle-ne" data-resize="model" data-corner="ne"></span>
+        <span class="layout-handle layout-handle-sw" data-resize="model" data-corner="sw"></span>
+        <span class="layout-handle layout-handle-se" data-resize="model" data-corner="se"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-card" id="cardFrame" data-target="card">
+        <span class="layout-frame-label">Story card</span>
+        <span class="layout-handle layout-handle-nw" data-resize="card" data-corner="nw"></span>
+        <span class="layout-handle layout-handle-ne" data-resize="card" data-corner="ne"></span>
+        <span class="layout-handle layout-handle-sw" data-resize="card" data-corner="sw"></span>
+        <span class="layout-handle layout-handle-se" data-resize="card" data-corner="se"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-screen" id="screenFrame" data-target="screen">
+        <span class="layout-frame-label">Image screen</span>
+        <span class="layout-handle layout-handle-nw" data-resize="screen" data-corner="nw"></span>
+        <span class="layout-handle layout-handle-ne" data-resize="screen" data-corner="ne"></span>
+        <span class="layout-handle layout-handle-sw" data-resize="screen" data-corner="sw"></span>
+        <span class="layout-handle layout-handle-se" data-resize="screen" data-corner="se"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-next" id="nextFrame" data-target="next">
+        <span class="layout-frame-label">Next card</span>
+        <span class="layout-handle layout-handle-nw" data-resize="next" data-corner="nw"></span>
+        <span class="layout-handle layout-handle-ne" data-resize="next" data-corner="ne"></span>
+        <span class="layout-handle layout-handle-sw" data-resize="next" data-corner="sw"></span>
+        <span class="layout-handle layout-handle-se" data-resize="next" data-corner="se"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-subtitle" id="subtitleFrame" data-target="subtitle">
+        <span class="layout-frame-label">Subtitles</span>
+        <span class="layout-handle layout-handle-nw" data-resize="subtitle" data-corner="nw"></span>
+        <span class="layout-handle layout-handle-ne" data-resize="subtitle" data-corner="ne"></span>
+        <span class="layout-handle layout-handle-sw" data-resize="subtitle" data-corner="sw"></span>
+        <span class="layout-handle layout-handle-se" data-resize="subtitle" data-corner="se"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-ticker" id="tickerFrame" data-target="ticker">
+        <span class="layout-frame-label">Ticker</span>
+        <span class="layout-handle layout-handle-nw" data-resize="ticker" data-corner="nw"></span>
+        <span class="layout-handle layout-handle-ne" data-resize="ticker" data-corner="ne"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-topbar" id="topbarFrame" data-target="topbar">
+        <span class="layout-frame-label">Top bar</span>
+        <span class="layout-handle layout-handle-sw" data-resize="topbar" data-corner="sw"></span>
+        <span class="layout-handle layout-handle-se" data-resize="topbar" data-corner="se"></span>
+      </div>
+
+      <div class="layout-frame layout-frame-watermark" id="watermarkFrame" data-target="watermark">
+        <span class="layout-frame-label">Watermark</span>
+        <span class="layout-handle layout-handle-nw" data-resize="watermark" data-corner="nw"></span>
+        <span class="layout-handle layout-handle-ne" data-resize="watermark" data-corner="ne"></span>
+        <span class="layout-handle layout-handle-sw" data-resize="watermark" data-corner="sw"></span>
+        <span class="layout-handle layout-handle-se" data-resize="watermark" data-corner="se"></span>
+      </div>
+    </div>
+
+    <div class="layout-toolbar" id="layoutToolbar" hidden>
+      <span class="layout-toolbar-title">Arrange</span>
+      <div class="layout-targets">
+        <label class="layout-target-picker" for="layoutTargetSelect">
+          <span>Target</span>
+          <select class="layout-select" id="layoutTargetSelect">
+            <option value="model">Presenter</option>
+            <option value="card">Story card</option>
+            <option value="screen">Image screen</option>
+            <option value="next">Next card</option>
+            <option value="subtitle">Subtitles</option>
+            <option value="ticker">Ticker</option>
+            <option value="topbar">Top bar</option>
+            <option value="watermark">Watermark</option>
+          </select>
+        </label>
+      </div>
+      <div class="layout-toolbar-actions">
+        <button type="button" class="layout-btn" id="layoutGuides" aria-pressed="true">Guides</button>
+        <button type="button" class="layout-btn" id="layoutResetPlacement">Reset</button>
+        <button type="button" class="layout-btn layout-btn-ghost" id="layoutCopyLink">Copy link</button>
+        <button type="button" class="layout-btn layout-btn-primary" id="layoutDone">Done</button>
+      </div>
+      <p class="layout-readout" id="layoutReadout">Presenter 0%, 0% · 100%</p>
+      <p class="layout-hint">Drag to move · corner handles resize · <kbd>←↑↓→</kbd> nudge · <kbd>Shift</kbd>+arrows resize · <kbd>Esc</kbd> done</p>
+    </div>
+
+    <!-- Full-screen media for override topics. It shows the topic image or
+         plays its video once after the read, and sits above the studio but
+         below the operator panel so Close is always reachable. -->
+    <div class="studio-video-stage" id="studioVideoStage" hidden aria-hidden="true">
+      <img class="video-stage-image" id="videoStageImage" alt="" decoding="async" hidden>
+      <video class="video-stage-player" id="videoStagePlayer" playsinline></video>
+      <div class="video-stage-bar">
+        <span class="video-stage-label"><span class="live-dot" aria-hidden="true"></span> <span id="videoStageLabel">ON Studio</span></span>
+        <button type="button" class="video-stage-close" id="videoStageClose">Close</button>
+      </div>
+    </div>
+
     <!-- Hidden controls -->
     <section class="studio-controls" id="studioControls" hidden aria-label="Studio controls">
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlLang">Language</label>
-        <select class="ctrl-select" id="ctrlLang"></select>
+      <div class="ctrl-head">
+        <div class="ctrl-head-copy">
+          <span class="ctrl-eyebrow">ON Studio</span>
+          <h2 class="ctrl-title">Operator controls</h2>
+        </div>
+        <button type="button" class="ctrl-close" id="ctrlClose" aria-label="Hide studio controls">
+          <span aria-hidden="true">×</span>
+        </button>
       </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlShot">Shot</label>
-        <select class="ctrl-select" id="ctrlShot">
-          <option value="wide">Wide (full body)</option>
-          <option value="medium">Medium</option>
-          <option value="close">Close</option>
-        </select>
+
+      <div class="ctrl-tabs" role="tablist" aria-label="Operator sections">
+        <button type="button" class="ctrl-tab is-active" id="ctrlTabStudio" role="tab" aria-selected="true" aria-controls="ctrlPaneStudio" data-tab="studio">Studio</button>
+        <button type="button" class="ctrl-tab" id="ctrlTabOverride" role="tab" aria-selected="false" aria-controls="ctrlPaneOverride" data-tab="override">Override desk <span class="ctrl-tab-count" id="ctrlTopicCount">0</span></button>
       </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlScene">Scene</label>
-        <select class="ctrl-select" id="ctrlScene">
-          <option value="newsroom">Newsroom</option>
-          <option value="amber">Amber desk</option>
-          <option value="teal">Teal studio</option>
-          <option value="midnight">Midnight</option>
-          <option value="crimson">Crimson</option>
-          <option value="graphite">Graphite</option>
-        </select>
+
+      <div class="ctrl-scroll" id="ctrlScroll">
+        <div class="ctrl-pane" id="ctrlPaneStudio" data-pane="studio" role="tabpanel" aria-labelledby="ctrlTabStudio">
+        <section class="ctrl-section ctrl-presets-section">
+          <h3 class="ctrl-section-title">Quick presets</h3>
+          <div class="ctrl-presets">
+            <button type="button" class="ctrl-btn" data-preset="full">Full studio</button>
+            <button type="button" class="ctrl-btn" data-preset="graphics">Graphics only</button>
+            <button type="button" class="ctrl-btn" data-preset="presenter">Presenter only</button>
+            <button type="button" class="ctrl-btn" data-preset="key">Green key</button>
+            <button type="button" class="ctrl-btn" data-preset="greenGraphics">Green + screen</button>
+            <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlResetLayout">Reset layout</button>
+          </div>
+        </section>
+
+        <section class="ctrl-section ctrl-features-section">
+          <h3 class="ctrl-section-title">Features</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group ctrl-toggles ctrl-features">
+              <label class="ctrl-toggle"><input type="checkbox" id="featStream"> Stream mode</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featOverride"> Manual override</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featDuck"> Music ducking</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featBrand"> Branding</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featRundown"> Rundown &amp; timing</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featTemplates"> Lower-third templates</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featPhoto"> Full-bleed photo</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featQr"> QR / social card</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featSponsor"> Sponsor slot</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featOffline"> Offline card</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featSubstyle"> Subtitle styles</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="featLooks"> Look presets</label>
+            </div>
+          </div>
+          <p class="ctrl-hint ctrl-feature-hint">Each feature writes its state to the URL, so a copied studio link reopens the same setup. Disable any feature to return to the original broadcast.</p>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Manual override</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group ctrl-toggles">
+              <span class="ctrl-label">On air</span>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlBreaking"> Show breaking override</label>
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlOverrideHeadline">Headline</label>
+              <input class="ctrl-input" id="ctrlOverrideHeadline" type="text" placeholder="Breaking headline" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlOverrideSource">Source</label>
+              <input class="ctrl-input" id="ctrlOverrideSource" type="text" placeholder="ON Newsroom" autocomplete="off">
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlOverrideSummary">Summary</label>
+              <input class="ctrl-input" id="ctrlOverrideSummary" type="text" placeholder="Short summary" autocomplete="off">
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlOverrideTicker">Ticker text</label>
+              <input class="ctrl-input" id="ctrlOverrideTicker" type="text" placeholder="Ticker line for the override" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <span class="ctrl-label">Apply</span>
+              <div class="ctrl-actions">
+                <button type="button" class="ctrl-btn" id="ctrlPushOverride">Push override</button>
+                <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlClearOverride">Clear</button>
+              </div>
+            </div>
+          </div>
+          <p class="ctrl-hint">Push override puts the banner on air and reads the headline and summary with the channel voice (press Play first if paused). Push again to re-read edited copy; Clear returns to the current story.</p>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Story rundown &amp; timing</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group ctrl-volume">
+              <label class="ctrl-label" for="ctrlTickerSpeed">Ticker speed <span class="ctrl-value" id="ctrlTickerSpeedValue">90 px/s</span></label>
+              <input type="range" class="ctrl-range" id="ctrlTickerSpeed" min="30" max="220" step="10" value="90">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlStoryHold">Story hold (seconds, 0 = speech)</label>
+              <input class="ctrl-input ctrl-number" id="ctrlStoryHold" type="number" min="0" max="600" step="1" value="0">
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <span class="ctrl-label">Rundown</span>
+              <div class="ctrl-rundown" id="ctrlRundown"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Branding</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlBrandName">Brand name</label>
+              <input class="ctrl-input" id="ctrlBrandName" type="text" placeholder="ON" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlBrandTag">Tagline</label>
+              <input class="ctrl-input" id="ctrlBrandTag" type="text" placeholder="Live news" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlAccent">Accent colour</label>
+              <input class="ctrl-input" id="ctrlAccent" type="text" placeholder="#e0482f" maxlength="7" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlLogo">Logo URL</label>
+              <input class="ctrl-input" id="ctrlLogo" type="url" placeholder="https://…/logo.png" autocomplete="off">
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlWatermarkText">Watermark text</label>
+              <input class="ctrl-input" id="ctrlWatermarkText" type="text" placeholder="ON · LIVE" autocomplete="off">
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Lower-third &amp; subtitles</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlTemplate">Lower-third template</label>
+              <select class="ctrl-select" id="ctrlTemplate">
+                <option value="standard">Standard</option>
+                <option value="breaking">Breaking</option>
+                <option value="quote">Quote</option>
+                <option value="market">Market</option>
+                <option value="sponsor">Sponsor</option>
+                <option value="minimal">Minimal</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlSubtitleStyle">Subtitle style</label>
+              <select class="ctrl-select" id="ctrlSubtitleStyle">
+                <option value="solid">Solid</option>
+                <option value="soft">Soft</option>
+                <option value="glass">Glass</option>
+                <option value="bold">Bold</option>
+                <option value="minimal">Minimal</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">QR / social card</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlQrText">Handle or text</label>
+              <input class="ctrl-input" id="ctrlQrText" type="text" placeholder="@ONNews" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlQrNote">Caption</label>
+              <input class="ctrl-input" id="ctrlQrNote" type="text" placeholder="Scan for the latest headlines" autocomplete="off">
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlQrImage">QR image URL (optional)</label>
+              <input class="ctrl-input" id="ctrlQrImage" type="url" placeholder="https://…/qr.png" autocomplete="off">
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Sponsor slot</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlSponsorText">Sponsor text</label>
+              <input class="ctrl-input" id="ctrlSponsorText" type="text" placeholder="Your brand here" autocomplete="off">
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlSponsorImage">Sponsor image URL (optional)</label>
+              <input class="ctrl-input" id="ctrlSponsorImage" type="url" placeholder="https://…/logo.png" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlSponsorEvery">Every N stories</label>
+              <input class="ctrl-input ctrl-number" id="ctrlSponsorEvery" type="number" min="1" max="20" step="1" value="3">
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlSponsorDuration">Duration (seconds)</label>
+              <input class="ctrl-input ctrl-number" id="ctrlSponsorDuration" type="number" min="2" max="30" step="1" value="6">
+            </div>
+            <div class="ctrl-group">
+              <span class="ctrl-label">Preview</span>
+              <button type="button" class="ctrl-btn" id="ctrlPreviewSponsor">Show sponsor</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Offline card</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlOfflineTitle">Title</label>
+              <input class="ctrl-input" id="ctrlOfflineTitle" type="text" autocomplete="off">
+            </div>
+            <div class="ctrl-group ctrl-wide">
+              <label class="ctrl-label" for="ctrlOfflineText">Message</label>
+              <input class="ctrl-input" id="ctrlOfflineText" type="text" autocomplete="off">
+            </div>
+            <div class="ctrl-group">
+              <span class="ctrl-label">Preview</span>
+              <button type="button" class="ctrl-btn" id="ctrlPreviewOffline">Show card</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Look presets</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlLook">Complete look</label>
+              <select class="ctrl-select" id="ctrlLook">
+                <option value="none">Current</option>
+                <option value="breaking">Breaking desk</option>
+                <option value="minimal">Minimal studio</option>
+                <option value="brand">Branded channel</option>
+              </select>
+            </div>
+          </div>
+          <p class="ctrl-hint">Look presets change the scene, lower-third template, subtitle style, and accent together. Enable <strong>Look presets</strong> above to use them.</p>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Broadcast</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlLang">Language</label>
+              <select class="ctrl-select" id="ctrlLang"></select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlShot">Shot</label>
+              <select class="ctrl-select" id="ctrlShot">
+                <option value="wide">Wide (full body)</option>
+                <option value="medium">Medium</option>
+                <option value="close">Close</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlScene">Scene</label>
+              <select class="ctrl-select" id="ctrlScene">
+                <option value="newsroom">Newsroom</option>
+                <option value="amber">Amber desk</option>
+                <option value="teal">Teal studio</option>
+                <option value="midnight">Midnight</option>
+                <option value="crimson">Crimson</option>
+                <option value="graphite">Graphite</option>
+              </select>
+            </div>
+            <div class="ctrl-group ctrl-toggles">
+              <span class="ctrl-label">Backdrop</span>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlGreen"> Green screen</label>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Voice &amp; audio</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlVoice">Voice</label>
+              <select class="ctrl-select ctrl-voice" id="ctrlVoice"></select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlPace">Speech pace</label>
+              <select class="ctrl-select" id="ctrlPace"></select>
+            </div>
+            <div class="ctrl-group ctrl-volume">
+              <label class="ctrl-label" for="ctrlSpeechVolume">Speech volume <span class="ctrl-value" id="ctrlSpeechVolumeValue">100%</span></label>
+              <input type="range" class="ctrl-range" id="ctrlSpeechVolume" min="0" max="1" step="0.05" value="1" aria-label="Speech volume">
+            </div>
+            <div class="ctrl-group ctrl-volume">
+              <label class="ctrl-label" for="ctrlMusicVolume">Music volume <span class="ctrl-value" id="ctrlMusicVolumeValue">30%</span></label>
+              <input type="range" class="ctrl-range" id="ctrlMusicVolume" min="0" max="1" step="0.05" value="0.3" aria-label="Music volume">
+            </div>
+            <div class="ctrl-group">
+              <span class="ctrl-label">Voice check</span>
+              <button type="button" class="ctrl-btn" id="ctrlTestVoice">Test voice</button>
+            </div>
+            <div class="ctrl-group ctrl-toggles">
+              <span class="ctrl-label">Music</span>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlMusic" checked> Background music</label>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Presenter</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlModelSize">Model size</label>
+              <select class="ctrl-select" id="ctrlModelSize">
+                <option value="small">Small · 85%</option>
+                <option value="medium">Standard · 100%</option>
+                <option value="large">Large · 115%</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlModelAlign">Model align</label>
+              <select class="ctrl-select" id="ctrlModelAlign">
+                <option value="left">Left</option>
+                <option value="center">Centre</option>
+                <option value="right">Right</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlModelLevel">Model level</label>
+              <select class="ctrl-select" id="ctrlModelLevel">
+                <option value="low">Lower</option>
+                <option value="normal">Standard</option>
+                <option value="high">Raised</option>
+              </select>
+            </div>
+            <div class="ctrl-group ctrl-toggles">
+              <span class="ctrl-label">Layer</span>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlAnchor" checked> Anchor + subtitles</label>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Story graphics</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlCardSize">Card size</label>
+              <select class="ctrl-select" id="ctrlCardSize">
+                <option value="compact">Compact</option>
+                <option value="standard">Standard</option>
+                <option value="wide">Wide</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlCardAlign">Card align</label>
+              <select class="ctrl-select" id="ctrlCardAlign">
+                <option value="left">Left</option>
+                <option value="center">Centre</option>
+                <option value="right">Right</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlCardLevel">Card level</label>
+              <select class="ctrl-select" id="ctrlCardLevel">
+                <option value="low">Lower</option>
+                <option value="normal">Standard</option>
+                <option value="high">Raised</option>
+              </select>
+            </div>
+            <div class="ctrl-group ctrl-toggles">
+              <span class="ctrl-label">Layers</span>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlCards" checked> Cards + next</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlScreen" checked> Image screen</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlImages" checked> Wall screen photos</label>
+            </div>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Arrange</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <span class="ctrl-label">Direct placement</span>
+              <div class="ctrl-actions">
+                <button type="button" class="ctrl-btn" id="ctrlArrange">Arrange on stage</button>
+                <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlResetPlacement">Reset placement</button>
+              </div>
+            </div>
+            <div class="ctrl-group">
+              <span class="ctrl-label">Share</span>
+              <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlCopyLink">Copy studio link</button>
+            </div>
+            <p class="ctrl-readout" id="ctrlPlacementReadout">Presenter 0, 0 · 100% · Card 0, 0 · 100%</p>
+          </div>
+        </section>
+
+        <section class="ctrl-section">
+          <h3 class="ctrl-section-title">Playback</h3>
+          <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <span class="ctrl-label">Action</span>
+              <div class="ctrl-actions" id="ctrlActions"></div>
+            </div>
+            <div class="ctrl-group ctrl-toggles">
+              <span class="ctrl-label">Automation</span>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlAuto" checked> Auto actions</label>
+              <label class="ctrl-toggle"><input type="checkbox" id="ctrlAutoAdvance" checked> Auto advance</label>
+            </div>
+            <div class="ctrl-group ctrl-playback">
+              <span class="ctrl-label">Transport</span>
+              <div class="ctrl-playback-row">
+                <button type="button" class="ctrl-btn" id="ctrlPlay">Pause</button>
+                <button type="button" class="ctrl-btn" id="ctrlSkip">Next story</button>
+                <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlHide">Hide</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        </div>
+
+        <div class="ctrl-pane" id="ctrlPaneOverride" data-pane="override" role="tabpanel" aria-labelledby="ctrlTabOverride" hidden>
+          <section class="ctrl-section ctrl-desk-section">
+            <div class="ctrl-desk-head">
+              <h3 class="ctrl-section-title">Topic desk</h3>
+              <span class="ctrl-desk-count" id="ctrlTopicReadout">No topics yet</span>
+            </div>
+            <div class="topic-toolbar">
+              <button type="button" class="ctrl-btn" id="ctrlAddTopic">Add topic</button>
+              <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlPrevTopic" title="Previous override topic">‹ Previous</button>
+              <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlNextTopic" title="Next override topic">Next ›</button>
+              <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlClearTopicOverride">Clear override</button>
+            </div>
+            <div class="topic-list" id="ctrlTopicList"></div>
+            <p class="ctrl-hint">Each card is a complete override: headline, summary, source, ticker, and optional image or video. <strong>On air</strong> puts that card on the banner, shows its media on the image screen, and reads it with the channel voice. When the read ends, the topic's image holds for 8 seconds or its video plays once on the enlarged screen. <strong>Full screen + audio</strong> gives that video its own soundtrack; without it the video is silent. Close the enlarged screen with Esc or the Close button. Media and text stay in this browser; use https media URLs when you need a portable setup.</p>
+          </section>
+        </div>
+
+        <p class="ctrl-hint">Click the studio for controls · <kbd>G</kbd> green · <kbd>A</kbd> anchor · <kbd>T</kbd> cards · <kbd>S</kbd> screen · <kbd>Space</kbd> pause · <kbd>M</kbd> music · <kbd>H</kbd> hide</p>
       </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlVoice">Voice</label>
-        <select class="ctrl-select ctrl-voice" id="ctrlVoice"></select>
-      </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlPace">Speech pace</label>
-        <select class="ctrl-select" id="ctrlPace"></select>
-      </div>
-      <div class="ctrl-group ctrl-volume">
-        <label class="ctrl-label" for="ctrlSpeechVolume">Speech volume <span class="ctrl-value" id="ctrlSpeechVolumeValue">100%</span></label>
-        <input type="range" class="ctrl-range" id="ctrlSpeechVolume" min="0" max="1" step="0.05" value="1" aria-label="Speech volume">
-      </div>
-      <div class="ctrl-group ctrl-volume">
-        <label class="ctrl-label" for="ctrlMusicVolume">Music volume <span class="ctrl-value" id="ctrlMusicVolumeValue">30%</span></label>
-        <input type="range" class="ctrl-range" id="ctrlMusicVolume" min="0" max="1" step="0.05" value="0.3" aria-label="Music volume">
-      </div>
-      <div class="ctrl-group">
-        <span class="ctrl-label">Voice check</span>
-        <button type="button" class="ctrl-btn" id="ctrlTestVoice">Test voice</button>
-      </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlModelSize">Model size</label>
-        <select class="ctrl-select" id="ctrlModelSize">
-          <option value="small">Small · 85%</option>
-          <option value="medium">Standard · 100%</option>
-          <option value="large">Large · 115%</option>
-        </select>
-      </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlModelAlign">Model align</label>
-        <select class="ctrl-select" id="ctrlModelAlign">
-          <option value="left">Left</option>
-          <option value="center">Centre</option>
-          <option value="right">Right</option>
-        </select>
-      </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlModelLevel">Model level</label>
-        <select class="ctrl-select" id="ctrlModelLevel">
-          <option value="low">Lower</option>
-          <option value="normal">Standard</option>
-          <option value="high">Raised</option>
-        </select>
-      </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlCardSize">Card size</label>
-        <select class="ctrl-select" id="ctrlCardSize">
-          <option value="compact">Compact</option>
-          <option value="standard">Standard</option>
-          <option value="wide">Wide</option>
-        </select>
-      </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlCardAlign">Card align</label>
-        <select class="ctrl-select" id="ctrlCardAlign">
-          <option value="left">Left</option>
-          <option value="center">Centre</option>
-          <option value="right">Right</option>
-        </select>
-      </div>
-      <div class="ctrl-group">
-        <label class="ctrl-label" for="ctrlCardLevel">Card level</label>
-        <select class="ctrl-select" id="ctrlCardLevel">
-          <option value="low">Lower</option>
-          <option value="normal">Standard</option>
-          <option value="high">Raised</option>
-        </select>
-      </div>
-      <div class="ctrl-group">
-        <span class="ctrl-label">Action</span>
-        <div class="ctrl-actions" id="ctrlActions"></div>
-      </div>
-      <div class="ctrl-group ctrl-toggles">
-        <label class="ctrl-toggle"><input type="checkbox" id="ctrlAuto" checked> Auto actions</label>
-        <label class="ctrl-toggle"><input type="checkbox" id="ctrlGreen"> Green screen</label>
-        <label class="ctrl-toggle"><input type="checkbox" id="ctrlAutoAdvance" checked> Auto advance</label>
-        <label class="ctrl-toggle"><input type="checkbox" id="ctrlImages" checked> Wall screen photos</label>
-        <label class="ctrl-toggle"><input type="checkbox" id="ctrlMusic" checked> Background music</label>
-      </div>
-      <div class="ctrl-group ctrl-playback">
-        <button type="button" class="ctrl-btn" id="ctrlPlay">Pause</button>
-        <button type="button" class="ctrl-btn" id="ctrlSkip">Next story</button>
-        <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlHide">Hide</button>
-      </div>
-      <p class="ctrl-hint">Click the studio for controls · <kbd>G</kbd> green · <kbd>Space</kbd> pause · <kbd>M</kbd> music · <kbd>H</kbd> hide</p>
     </section>
 
     <div class="studio-status" id="studioStatus" role="status" aria-live="polite"></div>
   </main>
 
   <script src="assets/languages.js"></script>
+  <script src="assets/speech-text.js"></script>
   <script type="module" src="assets/studio.js"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@ ON (Open News Network) is a multilingual, listen-first news site. It pulls live 
 
 - **Live RSS aggregation** for Tamil, English, Hindi, Telugu, Malayalam, Kannada, Bengali, and Marathi, fetched server-side and normalised into one JSON briefing per language.
 - **Eight language channels** with independent reading queues, voice settings, and fully translated UI copy. Channels are labelled `ON` plus the language in its own script. Tamil leads the language menu. The first visit is chosen by region-aware detection: a saved manual choice wins, otherwise a geo-IP lookup maps the visitor's state/region to the nearest channel, then the browser language, then English.
-- **Listen-first player** with play/pause, stop, next/previous story, speed, voice choice, and auto-advance.
+- **Listen-first player** with play/pause, stop, next/previous story, speed, voice choice, and auto-advance. The phone layout keeps timing, speed, stop, and voice settings visible in a two-row dock.
 - **Publisher photos** on the lead story, news cards, and the studio wall screen, with a source-monogram fallback when an image is missing or blocked.
 - **3D news anchor** on the start page: a rigged avatar that reads each story with lip sync and hand gestures, and falls back to the animated orb when WebGL or the model is unavailable.
 - **Optional offline neural voice** (beta) that runs entirely in the browser, for devices with no usable system voice.
@@ -171,7 +171,7 @@ Simple server and cache status endpoint.
 
 The browser-side reader uses `speechSynthesis` and `SpeechSynthesisUtterance`. Each language channel requests its own locale voice (`ta-IN`, `en-IN`, `hi-IN`, `te-IN`, `ml-IN`, `kn-IN`, `bn-IN`, `mr-IN`). The UI lets users choose an available device voice per language and adjust playback speed.
 
-Each story is spoken in short, sentence-sized chunks. This keeps long articles from being cut off (Chromium silences network voices after roughly 15 seconds) and makes the progress bar track speech more accurately. If a chosen voice fails, ON retries that chunk once with the browser's default voice.
+Each story is spoken in sentence-sized chunks chosen by `assets/speech-text.js` (shared by the reader and the studio). Dotted initials and abbreviations (`T.V.K`, `U.S.`, `Dr.`, `p.m.`, `தி.மு.க.`) stay inside one sentence, Indic dandas (`।`, `॥`) are recognised, and a very long sentence is split only at a clause or word boundary. The per-language cap targets about 12 seconds of speech, comfortably under the roughly 15-second limit after which Chromium can silence network voices, and it also makes the progress bar track speech more accurately. If a chosen voice fails, ON retries that chunk once with the browser's default voice.
 
 Indic voices often sound rushed at 1.0×, so the studio uses a slower per-language baseline: Tamil `0.9`, Malayalam `0.88`, Hindi `0.92`, and Telugu/Kannada/Bengali/Marathi `0.9`. English stays at `1.0`. The studio's speed control multiplies that baseline. Studio chunks are also shorter for Indic languages (about 105–120 characters instead of 150). A full pause is kept between sentences; when a long sentence has to be split for engine reliability, the next piece follows almost immediately so the sentence still sounds continuous.
 
@@ -313,6 +313,9 @@ URL parameters:
 | `scene` | `newsroom`, `amber`, `teal`, `midnight`, `crimson`, `graphite` | `newsroom` |
 | `green` | `1` for a chroma-key background | off |
 | `bare` | `1` to show only the presenter (no overlays) | off |
+| `anchor` | `0` to hide the anchor and subtitles | on |
+| `cards` | `0` to hide the lower-third and next card | on |
+| `screen` | `0` to hide the image screen | on |
 | `autoplay` | `1` to start without a click | off |
 | `controls` | `0` to never show the operator panel | on |
 | `actions` | `0` to disable automatic actions | on |
@@ -328,6 +331,30 @@ URL parameters:
 | `cardSize` | `compact`, `standard`, `wide` | `standard` |
 | `cardAlign` | `left`, `center`, `right` | `left` |
 | `cardLevel` | `low`, `normal`, `high` | `normal` |
+| `modelX` | `-80`–`80` presenter horizontal offset (% of stage) | `0` |
+| `modelY` | `-80`–`80` presenter vertical offset (% of stage) | `0` |
+| `modelScale` | `0.4`–`2.5` presenter zoom multiplier | `1` |
+| `cardX` | `-90`–`90` story-card horizontal offset (vw) | `0` |
+| `cardY` | `-90`–`90` story-card vertical offset (vh) | `0` |
+| `cardScale` | `0.4`–`2.5` story-card width multiplier | `1` |
+| `screenX` | `-100`–`100` image-screen horizontal offset (vw) | `0` |
+| `screenY` | `-100`–`100` image-screen vertical offset (vh) | `0` |
+| `screenScale` | `0.3`–`3` image-screen width multiplier | `1` |
+| `nextX` | `-100`–`100` next-card horizontal offset (vw) | `0` |
+| `nextY` | `-100`–`100` next-card vertical offset (vh) | `0` |
+| `nextScale` | `0.3`–`3` next-card width multiplier; text reflows | `1` |
+| `subtitleX` | `-100`–`100` subtitle horizontal offset (vw) | `0` |
+| `subtitleY` | `-100`–`100` subtitle vertical offset (vh) | `0` |
+| `subtitleScale` | `0.3`–`3` subtitle width and font multiplier; text reflows | `1` |
+| `tickerX` | `-100`–`100` ticker horizontal offset (vw) | `0` |
+| `tickerY` | `-100`–`100` ticker vertical offset (vh) | `0` |
+| `tickerScale` | `0.3`–`3` ticker height multiplier | `1` |
+| `topbarX` | `-100`–`100` top-bar horizontal offset (vw) | `0` |
+| `topbarY` | `-100`–`100` top-bar vertical offset (vh) | `0` |
+| `topbarScale` | `0.3`–`3` top-bar uniform scale | `1` |
+| `watermarkX` | `-100`–`100` watermark horizontal offset (vw) | `0` |
+| `watermarkY` | `-100`–`100` watermark vertical offset (vh) | `0` |
+| `watermarkScale` | `0.3`–`3` watermark uniform scale | `1` |
 
 Example:
 
@@ -335,18 +362,132 @@ Example:
 https://<user>.github.io/<repo>/studio.html?lang=ta&shot=wide&autoplay=1&controls=0
 ```
 
-Click the studio (or press `C`) for the operator panel: language, voice,
-speech pace, speech and music volume sliders, a **Test voice** button, shot,
-scene, model size/alignment/height, story-card size/alignment/height, one-click
-actions, auto-actions, green screen, auto-advance, wall-screen photos,
-background music, pause and next story. Non-default scene, layout, pace, and
-audio choices are written to the URL and restored on reload, so a saved studio
-URL keeps its framing, backdrop, speed, and mix. The panel opens only on a
-click — never on mouse movement — and stays open until you click the studio
-again, click outside it, or press `H`. The cursor hides when the broadcast
-starts and whenever the panel closes, so incidental movement cannot reveal
-controls in a capture. Keyboard shortcuts: `Space`, `N`, `G`, `M`, `H`, `C`,
-and `1`–`8`.
+Click the studio (or press `C`) for the operator panel. It opens as a scrollable
+sheet with a fixed header and close button, grouped into **Quick presets**,
+**Features**, **Broadcast**, **Voice & audio**, **Presenter**, **Story
+graphics**, **Arrange**, **Playback**, and the optional feature sections. The
+presets are one-click composites — **Full studio**, **Graphics only**,
+**Presenter only**, **Green key**, and **Green + screen** — plus
+**Reset layout** for the framing and card defaults. The sections hold language,
+shot, scene, voice, speech pace, speech and music volume sliders, **Test voice**,
+model size/alignment/height, story-card size/alignment/height, one-click
+actions, auto-actions, green screen, anchor/subtitle visibility, story-card and
+next-card visibility, image-screen visibility, auto-advance, wall-screen photos,
+background music, pause, and next story.
+
+**Arrange on stage** opens a direct-manipulation editor for eight broadcast
+targets: presenter, story card, image screen, next card, subtitles, ticker, top
+bar, and watermark. Choose a target from the toolbar picker or click its frame.
+Drag the frame to move it, use the corner handles to resize, and press **Done**
+or `Esc` to return. Arrow keys nudge the selected frame; hold `Shift` while
+pressing an arrow to resize it, and hold `Alt` for finer steps. The story card,
+next card, and subtitles resize by width so their text reflows instead of being
+scaled or cropped; the image screen also resizes by width, the ticker by height,
+and the top bar and watermark scale uniformly. While arranging, a layer hidden
+by its toggle or an empty subtitle still appears in the editor so it can be
+placed, then returns to its on-air visibility when editing ends. Placement is
+independent of the size/alignment presets, so changing `modelSize` or
+`cardAlign` later keeps the drag offsets. **Reset placement** clears only the
+free offsets; **Reset layout** clears them along with the shot, scene, and
+preset defaults. All eight position/scale values are written to the URL
+(`modelX/Y/Scale`, `cardX/Y/Scale`, `screenX/Y/Scale`, `nextX/Y/Scale`,
+`subtitleX/Y/Scale`, `tickerX/Y/Scale`, `topbarX/Y/Scale`,
+`watermarkX/Y/Scale`), so a copied link reopens the exact composition.
+
+### Optional studio features
+
+The **Features** group at the top of the operator panel has one enable/disable
+checkbox per optional capability. Every flag is URL-backed and off by default,
+so an existing studio link keeps the original broadcast. Disabling a feature
+stops its behaviour immediately, clears its temporary on-air state (sponsor,
+override, previews), and removes its settings from the URL. A look preset
+leaves the scene/template it applied in place as normal manual choices when
+the feature is switched off.
+
+| Feature | URL flag | What it adds |
+| --- | --- | --- |
+| Stream mode | `stream=1` | Starts without the curtain, ignores stray stage clicks, hides the cursor and operator status, and keeps `C` as the panel shortcut |
+| Manual override | `override=1` | Bottom breaking banner with a multi-topic **Override desk**: headline/source/summary/ticker per topic, optional image or video, spoken copy in the channel voice, and one enlarged media moment after each read |
+| Music ducking | `duck=1` | Lowers the BGM to `musicVolume × duckVolume` during speech, then restores it on pause, story end, or interrupt |
+| Branding | `brand=1` | Brand name and tagline, accent colour, optional logo image, photo watermark, and watermark text |
+| Rundown & timing | `rundown=1` | Live story list with move/pin/remove controls, per-story hold, a global hold, and a ticker-speed slider |
+| Lower-third templates | `templates=1` | Standard, Breaking, Quote, Market, Sponsor, and Minimal lower-third variants |
+| Full-bleed photo | `photo=1` | The current story photo fills the stage with a slow drift and scrim while the presenter stays in front |
+| QR / social card | `qr=1` | Persistent follow card with a handle, caption, and optional QR image; a decorative code is drawn when no image is supplied |
+| Sponsor slot | `sponsor=1` | Timed sponsor bumper every N stories, with a preview button |
+| Offline card | `offline=1` | Technical-difficulty card shown when the feed cannot load, with a preview button |
+| Subtitle styles | `substyle=1` | Solid, Soft, Glass, Bold, and Minimal caption treatments |
+| Look presets | `looks=1` | Breaking desk, Minimal studio, and Branded channel presets that set the scene, template, subtitle style, and accent together |
+
+Feature settings use these additional URL parameters. They are written only
+while the feature is enabled and the value differs from its default:
+
+| Parameter | Default | Used by |
+| --- | --- | --- |
+| `ohead`, `osource`, `osummary`, `oticker` | empty (story values fill the gap) | Manual override quick banner |
+| `obreak` | off | Manual override on-air state |
+| `otopic` | empty (first desk topic) | Active Override-desk topic restored on air |
+| `duckVolume` | `0.18` | Music ducking multiplier (`musicVolume × duckVolume`) |
+| `brandName`, `brandTag`, `accent`, `logo`, `watermarkText` | ON defaults | Branding |
+| `tickerSpeed` | `90` | Rundown ticker speed (30–220 px/s) |
+| `hold` | `0` | Rundown global story hold in seconds (`0` = speech length) |
+| `template` | `standard` | Lower-third templates |
+| `subtitleStyle` | `solid` | Subtitle styles |
+| `look` | `none` | Look presets |
+| `qrText`, `qrNote`, `qrImage` | `@ONNews`, `Scan for the latest headlines`, empty | QR / social card |
+| `sponsorText`, `sponsorImage`, `sponsorEvery`, `sponsorDuration` | `Your brand here`, empty, `3`, `6` | Sponsor slot |
+| `offlineTitle`, `offlineText` | technical-difficulty defaults | Offline card |
+
+Per-story rundown order and holds are session state, not URL state; the feature
+flag and the global speed/hold settings are URL-backed. A manual template,
+subtitle, or accent change drops the selected look preset so a reload cannot
+overwrite the operator's on-air choice. The breaking banner and sponsor bumper
+temporarily hide the lower third and subtitles so the graphic reads as one
+clean card, and the photo watermark sits below the clock rather than over it.
+
+The manual override is spoken as well as shown: **Push override** reads the
+localized breaking cue, the headline, and the summary with the channel's voice,
+pace, and speech volume. **Push override** again re-reads edited copy. Pause and
+Play affect the override like a normal story, and no story advances underneath
+it; **Clear** restores and re-speaks the interrupted story, or stages it from
+the top for Play when the broadcast was paused. Operator copy should be written
+in the selected channel's language so the matching voice pronounces it
+naturally. The banner flag is localized too.
+
+The operator panel splits into **Studio** and **Override desk** tabs. The desk
+holds up to twelve complete override topics, each with its own headline,
+source, summary, ticker, and optional image or video. **On air** puts one topic
+on the banner, shows its media on the wall/image screen, and reads it with the
+same chunker, voice, pace, speech volume, watchdog, and music ducking as a
+normal story. The same card can be re-read after an edit, and **Previous** /
+**Next** step through the desk without touching the rundown.
+
+When the read for a topic ends, its media gets one enlarged moment on the
+full-screen stage: a photo holds for 8 seconds, while a video plays once and
+closes when it finishes. The per-topic **Full screen + audio** checkbox adds
+the video's own soundtrack to that moment; without it the enlarged video is
+muted. Media is visible on the wall screen during the read as well. Opening the
+stage tucks the operator panel away so the media fills the screen; the stage
+auto-hides its bar after a few seconds and closes with `Esc` or **Close**. A
+topic with media but no headline/summary skips the read and goes straight to
+the enlarged moment. Pause/Play freezes and resumes the photo timer or the
+video.
+
+Uploaded files stay in this browser: topic text is saved in `localStorage` and
+the blobs in IndexedDB, so a reload keeps the desk. `otopic` carries only the
+active topic id, so a restored `obreak=1` link reopens the right card. Use
+`https:` image/video URLs when the desk must travel to another machine or a
+static host; the local server's CSP allows `blob:` images and `https:` media for
+this.
+
+Non-default scene, layout, placement, pace,
+visibility, and audio choices are written to the URL and restored on reload, so
+a saved studio URL keeps its framing, backdrop, layers, speed, and mix. The panel
+opens only on a click — never on mouse movement — and stays open until you click
+the studio again, click outside it, press `H`, or use the header close button.
+The cursor hides when the broadcast starts and whenever the panel closes, so
+incidental movement cannot reveal controls in a capture. Keyboard shortcuts:
+`Space`, `N`, `G`, `A`, `T`, `S`, `M`, `H`, `C`, and `1`–`8`.
 
 The studio loops `assets/on_news_bgm.flac` under the anchor. Music starts with
 the broadcast, follows Play/Pause, and can be switched off with the
@@ -372,17 +513,32 @@ publisher photo, it is shown on the large wall screen at its original aspect
 ratio — letterboxed instead of cropped, so faces and edges stay intact. The
 lower-third never carries a photo, so long Tamil headlines keep their full
 width. If the photo is missing, blocked, unsafe, or disabled with `?images=0`,
-the screen shows a branded ON fallback with the source's initial. The screen
-hides on phone-width previews. With the default lower-left card, the two
-graphics stay clear of each other in the wide shot; **Centre** and **Right**
-card alignments lift and trim the screen automatically. Images are optional and
-never delay the first headline.
+the screen shows a branded ON fallback with the source's initial. The wall
+screen stays in the frame on phone-width previews as well, scaled down with the
+next-story card; the layer toggles are the way to hide either one. With the
+default lower-left card, the two graphics stay clear of each other in the wide
+shot; **Centre** and **Right** card alignments lift and trim the screen
+automatically. Images are optional and never delay the first headline.
 
 Every spoken chunk is also mirrored to a subtitle band above the ticker, so
 viewers can read along. Captions appear when the studio queues a speech chunk,
 stay up through the short inter-chunk gap, and clear on pause, story end, or a
 language change. They sit to the right of the lower-third, stay out of the
 ticker, and are hidden in bare mode.
+
+The operator panel also has three compositing toggles: **Anchor + subtitles**,
+**Cards + next**, and **Image screen**. They hide only that layer and leave the
+broadcast running, so a hidden layer returns with the current story when switched
+back on. Green screen removes the studio set, floor, grid, watermark, and screen
+glow, but keeps the image screen visible when **Image screen** is checked, so it
+can be keyed as part of the graphics. The **Green + screen** preset sets this up
+in one click, while **Green key** hides the cards and screen for a
+presenter-only key. Use `?green=1` with `?screen=0` when the
+keyer should receive only the presenter. The same choices are available as
+`?anchor=0`, `?cards=0`, and `?screen=0`. On a phone or narrow preview the
+operator panel becomes a full-screen, scrollable sheet and the wall screen and
+next card stay available at a smaller size, so every desktop control remains
+reachable.
 
 Pause is a hard stop, not a browser-level suspend. Some speech engines keep
 talking after `speechSynthesis.pause()` or refuse to resume, so both the studio
@@ -533,10 +689,11 @@ If Tamil sounds rushed or clipped, open the studio panel and check two things: t
 ├── index.html          Static UI shell
 ├── studio.html         Full-screen 16:9 broadcast page for streaming
 ├── assets/app.js       Front-end news + TTS reader
-├── assets/studio.js    Studio controller (scenes, wall screen, lower-thirds, TTS, actions)
+├── assets/studio.js    Studio controller (scenes, wall screen, lower-thirds, layer visibility, TTS, actions)
 ├── assets/anchor.js    3D anchor: lip sync, gestures, actions, locomotion
 ├── assets/model.glb    Rigged anchor model (ARKit blendshapes)
 ├── assets/languages.js Language registry + UI translations
+├── assets/speech-text.js Sentence/abbreviation-aware speech chunking
 ├── assets/offline-tts.js  Optional neural voice (Transformers.js)
 ├── assets/styles.css   Design system and layout
 ├── assets/studio.css   Broadcast overlay styles

@@ -368,7 +368,7 @@ function articleSpeechText(article) {
   if (!article) return '';
   const sourcePrefix = t('fromSource', { source: article.source });
   const title = String(article.title || '').trim();
-  const spokenTitle = /[.!?…]["'”’)\]]*$/.test(title) ? title : `${title}.`;
+  const spokenTitle = /[.!?…।॥。！？]["'”’)\]]*$/.test(title) ? title : `${title}.`;
   let body = `${spokenTitle} ${article.description || ''}`;
   body = body
     .replace(/https?:\/\/\S+/gi, '')
@@ -384,7 +384,7 @@ function articleSpeechText(article) {
     const boundary = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
     text = `${boundary > 420 ? cut.slice(0, boundary + 1) : cut.trim()}…`;
   }
-  if (!/[.!?…]$/.test(text)) text += '.';
+  if (!/[.!?…।॥。！？]$/.test(text)) text += '.';
   return text;
 }
 
@@ -397,57 +397,24 @@ function estimateDurationMs(article, rate = 1) {
 // Chromium silently stops long utterances (roughly 15 seconds for network
 // voices), and some engines choke on very long strings. Speaking the story in
 // sentence-sized chunks keeps playback reliable and makes progress accurate.
-const MAX_CHUNK_CHARS = 120;
+// `assets/speech-text.js` owns the sentence boundaries so dotted tokens such
+// as "T.V.K" or "p.m." stay inside one utterance, and the per-language limit
+// lets a sentence stay whole as often as the engine safely allows.
+function speechChunkLimit(language) {
+  const charsPerSecond = languageConfig(language || state.lang).charsPerSecond || 12;
+  // Target ~12 seconds per utterance: comfortably below the ~15s ceiling,
+  // but large enough that most news sentences are spoken in one piece.
+  return Math.round(clamp(charsPerSecond * 12, 100, 180));
+}
 
 function splitSpeechChunks(text) {
-  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!normalized) return [];
-
-  const sentences =
-    normalized.match(/[^.!?…]+[.!?…]+["'”’)\]]*(?:[.!?…]+["'”’)\]]*)*|\S[^.!?…]*$/g) || [normalized];
-  const chunks = [];
-  let buffer = '';
-
-  const flush = () => {
-    const value = buffer.trim();
-    if (value) chunks.push(value);
-    buffer = '';
-  };
-
-  for (const sentence of sentences) {
-    const piece = sentence.trim();
-    if (!piece) continue;
-
-    if (`${buffer} ${piece}`.trim().length <= MAX_CHUNK_CHARS) {
-      buffer = `${buffer} ${piece}`.trim();
-      continue;
-    }
-
-    flush();
-
-    if (piece.length <= MAX_CHUNK_CHARS) {
-      buffer = piece;
-      continue;
-    }
-
-    let rest = piece;
-    while (rest.length > MAX_CHUNK_CHARS) {
-      const head = rest.slice(0, MAX_CHUNK_CHARS);
-      let cut = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(' '));
-      if (cut < 40) {
-        // Do not split a word just to hit the limit. Prefer the next word
-        // boundary; if the text has no spaces at all, keep it in one piece.
-        const nextSpace = rest.indexOf(' ', MAX_CHUNK_CHARS);
-        cut = nextSpace === -1 ? rest.length : nextSpace;
-      }
-      chunks.push(rest.slice(0, cut).trim());
-      rest = rest.slice(cut).trim();
-    }
-    if (rest) buffer = rest;
+  if (window.ONSpeechText && typeof window.ONSpeechText.splitChunks === 'function') {
+    return window.ONSpeechText.splitChunks(text, speechChunkLimit());
   }
-
-  flush();
-  return chunks;
+  // Defensive fallback when the shared helper is unavailable (for example, an
+  // old cached page paired with the new script). No text is dropped.
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  return normalized ? [normalized] : [];
 }
 
 function estimateMinutes(article) {

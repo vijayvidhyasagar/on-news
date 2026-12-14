@@ -115,6 +115,13 @@ Both servers can run at the same time. Static mode skips `/api/news` and reads `
 | `/studio.html?bare=1` | Presenter only, no overlays or controls |
 | `/studio.html?actions=0&advance=0` | Manual, motion-free testing |
 | `/studio.html?lang=ta&rate=0.9` | Language and pace-multiplier override (Tamil baseline `0.9` still applies) |
+| `/studio.html?stream=1` | Capture-safe stream mode: auto-start, no stage-click panel, hidden cursor/status |
+| `/studio.html?override=1&obreak=1&ohead=…&oticker=…` | Breaking banner and ticker override on air |
+| `/studio.html?override=1&obreak=1&otopic=…` | Restores an Override-desk topic on air |
+| `/studio.html?brand=1&brandName=Metro&accent=%232f80ed` | Branded top bar, watermark, and accent |
+| `/studio.html?photo=1&qr=1&sponsor=1&offline=1` | Photo background, social card, sponsor bumper, and offline card |
+| `/studio.html?rundown=1&tickerSpeed=150&hold=12` | Rundown editor with faster ticker and a 12-second global hold |
+| `/studio.html?looks=1&look=breaking` | Breaking-desk look preset (scene, template, subtitles, accent) |
 
 ### Local environment caveats seen during development
 
@@ -157,6 +164,14 @@ Both servers can run at the same time. Static mode skips `/api/news` and reads `
 | C23 | 2026-12-07 | Studio background music and levels | Looping BGM with on/off, separate speech/music volume, keyboard toggle, and URL parameters |
 | C24 | 2026-12-07 | Production and deployment audit | GitHub Pages guide, subpath/custom-domain verification, partial snapshot publishing, static-mode parity, copy and path cleanup |
 | C25 | 2026-12-07 | Region-aware language selection | Geo-IP region mapping with browser/English fallback, `?lang=`/`?geo=0`, 24-hour cache, studio English default |
+| C26 | 2026-12-08 | Abbreviation-aware speech chunking | Shared sentence splitter keeps `T.V.K`, initials and Indic abbreviations in one utterance; per-language reader chunk cap |
+| C27 | 2026-12-08 | Studio layer visibility | Independent show/hide for anchor + subtitles, story/next cards, and image screen; `anchor=0`/`cards=0`/`screen=0` |
+| C28 | 2026-12-08 → 2026-12-09 | Studio compositing and mobile controls | Green-screen keeps the image screen; grouped scrollable panel with presets; phone-safe player and studio layouts |
+| C29 | 2026-12-09 | Direct studio placement | Arrange mode with draggable/resizable presenter and story-card frames, safe guides, keyboard nudging, copy link, and URL-backed offsets |
+| C30 | 2026-12-10 | Expanded Arrange targets | Image screen, next card, subtitles, ticker, top bar, and watermark added to the target picker; width/height/uniform resize strategies and URL-backed placement for all eight layers |
+| C31 | 2026-12-10 | Optional studio features | Twelve URL-backed features with per-feature checkboxes: stream mode, manual override, ducking, branding, rundown, lower-third templates, full-bleed photo, QR/social card, sponsor slot, offline card, subtitle styles, and look presets |
+| C32 | 2026-12-11 | Spoken overrides | Manual override reads the localized breaking cue, headline, and summary with the channel voice; pause/resume, re-read, clear-to-story, and `obreak=1` restore are covered |
+| C33 | 2026-12-12 | Override desk and enlarged media | Multi-topic desk with per-topic text, uploaded/remote image or video, wall-screen media, one full-screen media moment after each read, optional video sound, pause/resume, IndexedDB persistence, and `otopic` restore |
 
 ---
 
@@ -229,7 +244,7 @@ Open the start page; the top story, queue, source list, and player should render
 
 **Delivered**
 
-- Sentence-sized chunking (`MAX_CHUNK_CHARS = 120` in `app.js`; studio uses 140) to avoid Chromium dropping long utterances and to make progress accurate.
+- Sentence-sized chunking via `assets/speech-text.js`: dotted initials and abbreviations (`T.V.K`, `U.S.`, `Dr.`, `p.m.`, `தி.மு.க.`) stay inside one sentence, Indic dandas are recognised, and a per-language cap (about 12 seconds, roughly 115–176 characters) avoids Chromium dropping long utterances while keeping most sentences whole. The studio uses the same splitter with its own profile limits.
 - Locale-aware voice ranking (`scoreVoice`): exact language match, local voices, neural/natural names, deduplication of names like `Tamil+Adam`.
 - Saved preferences in `localStorage` under `on.player.preferences.v1`: per-language rate, voice URI, and engine (`system` or `offline`), plus auto-advance.
 - Retry-once behaviour when a voice fails, then a visible warning rather than silent failure or a frozen player.
@@ -814,7 +829,7 @@ On a machine with Xvfb, Chromium, PulseAudio, and ffmpeg:
 - `assets/studio.css`
   - Added scene variables (`--room-bg`, `--glow-a`, `--glow-b`, `--floor-bg`, `--grid-line`, `--scene-accent`, `--scene-accent-soft`) and six `body[data-scene]` palettes. The room gradient, practical lights, floor bounce, wall grid, and screen glow all read from those variables.
   - Added the wall-screen bezel/panel/chrome/media/fallback/scan/glare/footer styling. The screen sits behind the presenter: room `z-index: 0`, screen `1`, stage `2`, vignette `3`, with the existing overlays above that.
-  - Changed the wide-shot offset to `translateX(-6%)` (and `-10%` at `≤900px`) so the presenter sits between the lower-third and the screen. The offset returns to `0` at `≤640px`, where the screen is hidden.
+  - Changed the wide-shot offset to `translateX(-6%)` (and `-10%` at `≤900px`) so the presenter sits between the lower-third and the screen. The offset returns to `0` at `≤640px`, where the screen was hidden at the time (superseded by C28: the screen now scales down and stays visible).
   - Moved the `NEXT` card to the upper-left, under the brand, so it does not collide with the screen.
   - Hid the wall screen in green-screen and bare modes, and removed the lower-third image styles.
 - Documentation: `README.md`, `STREAMING.md`, and this checkpoint.
@@ -915,7 +930,7 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
   - When a photo loads, `.studio-wall-screen.has-photo` hides the branded fallback and darkens `.screen-media`, so letterbox bars stay black instead of showing the ON glyph.
   - Added `.studio-subtitle`: a rounded, blurred caption band above the ticker, right-aligned so it clears the lower-left card. It fades in and out and never receives pointer events.
   - The watermark fades out while a caption is visible, and the subtitle is hidden in bare mode.
-  - At `≤900px` the caption narrows; at `≤640px` it becomes a right-hand column so it stays clear of the card while the wall screen is hidden.
+  - At `≤900px` the caption narrows; at `≤640px` it becomes a right-hand column so it stays clear of the card while the wall screen was hidden at the time (superseded by C28: the screen now remains visible and scaled down).
 - `studio.html`
   - Added `<p class="studio-subtitle" id="studioSubtitle">` between the ticker and the watermark.
   - Changed the controls hint from "Move the mouse for controls" to "Click the studio for controls".
@@ -946,7 +961,7 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
 - Captions are chunk-level, matching the lip-sync timeline. There is no per-word highlight or translation step; the text is the same language being spoken.
 - `object-fit: contain` intentionally leaves letterbox bars on mismatched aspect ratios. Hiding the fallback when `has-photo` is set is what keeps those bars clean.
 - The panel is now persistent by design. Click the studio again, click outside the panel, or press `H` to close it; `C` reopens it.
-- The phone layout uses a narrow right-hand caption column. It is a preview-oriented compromise because the lower-third is wide at that breakpoint and the wall screen is hidden.
+- The phone layout uses a narrow right-hand caption column. It is a preview-oriented compromise because the lower-third is wide at that breakpoint and the wall screen was hidden at the time (superseded by C28: the wall screen now scales down and stays visible).
 
 **Key files:** `assets/studio.css`, `assets/studio.js`, `studio.html`, `README.md`, `STREAMING.md`
 
@@ -974,7 +989,7 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
   - `splitChunks()` preserves punctuation after closing quotes and, when the limit is reached, moves to the next word boundary instead of cutting through a word.
 - `assets/app.js`
   - `articleSpeechText()` now inserts a space between the source prefix and the story body, and uses the same headline punctuation guard.
-  - `splitSpeechChunks()` gets the same punctuation and word-boundary fixes.
+  - The reader's speech splitter gets the same punctuation and word-boundary fixes.
 - `feeds.json`
   - Mathrubhumi → `https://www.mathrubhumi.com/rss/news` (current, 14 stories).
   - Puthiyathalaimurai → `https://www.puthiyathalaimurai.com/feed` (current, replaces the 2015 FeedBurner feed).
@@ -984,7 +999,7 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
 
 **Verification**
 
-- **Chunk completeness:** every live article in all eight languages was passed through the real `storyText()`/`splitChunks()` (studio) and `articleSpeechText()`/`splitSpeechChunks()` (reader) functions. Across all languages there were **0 empty chunks, 0 character losses, 0 word splits, and 0 missing final sentence marks**; no chunk exceeded its configured limit.
+- **Chunk completeness:** every live article in all eight languages was passed through the real `storyText()`/`splitChunks()` (studio) and the reader's speech splitter. Across all languages there were **0 empty chunks, 0 character losses, 0 word splits, and 0 missing final sentence marks**; no chunk exceeded its configured limit.
 - **Queue continuity:** the reader was driven with a mocked `speechSynthesis`; all **3 expected chunks** for the test story were spoken once, in order, through the final sentence.
 - **Punctuation regression:** a Telugu headline ending in `…!"` produced `…!` plus the next sentence, with no dropped character and no doubled period.
 - **Sentence endings:** the studio now uses the full pause only after `.!?…`; long-sentence continuations use a 45 ms gap.
@@ -1210,6 +1225,208 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
 
 ---
 
+### C26 — Abbreviation-aware speech chunking
+
+**Goal:** stop the reader from pausing inside a single sentence when the text contains dotted initials or abbreviations, and keep complete sentences in one utterance where the engine allows it.
+
+**Changes**
+
+- Added `assets/speech-text.js`, a shared splitter loaded by both `index.html` and `studio.html`.
+- It keeps dotted initials and abbreviations in one sentence: `T.V.K`, `U.S.`, `M.K. Stalin`, `C. Sadanandan`, `Dr.`, `p.m.`, `Ph.D`, and Indic forms such as `தி.மு.க.` and `श्री.`.
+- It recognises `.`, `!`, `?`, `…`, `।`, `॥`, `。`, `！`, and `？` as sentence ends, plus trailing quotes/brackets.
+- A full stop before a lowercase continuation is treated as mid-sentence, which catches `T.V.K can ...` and dialogue tags such as `"Really?" she asked`.
+- The reader's cap is now per-language, targeting about 12 seconds (`speechChunkLimit()` in `app.js`, roughly 115–176 characters). Long sentences are split at the comma/semicolon in the second half of the window, otherwise at a word boundary.
+- The studio's `splitChunks()` now delegates to the same helper while keeping its per-language profile limits.
+- README and this guide describe the new behaviour.
+
+**Verification**
+
+- Unit-tested sentence splitting for `Party T.V.K can combine their fags together.`, `BJP MP C. Sadanandan ...`, `A. P. J. Abdul Kalam ...`, `M. K. Stalin ...`, `The U.S. Army ...`, `He met Dr. Rao at 5 p.m. yesterday.`, `3.5 lakh`, `No. 5`, `example.com`, `info@example.com`, Hindi/Bengali dandas, `திரு.`, `க. ராமன்`, and `தி.மு.க.`/`பா.ஜ.க.`.
+- Verified the full `T.V.K` sentence and `Dr. Rao ... p.m.` stay in a single chunk, short sentences still merge, and an over-long sentence splits without losing words.
+- Mocked `speechSynthesis.speak` on the real English and Tamil feeds: the first story's `BJP MP C. Sadanandan ...` title was spoken in one chunk, and long descriptions split at a comma.
+- Both pages load the helper with no page errors; the studio returns the same chunk for the `T.V.K` example.
+
+**Key files:** `assets/speech-text.js`, `assets/app.js`, `assets/studio.js`, `index.html`, `studio.html`, `README.md`, `DEVELOPMENT.md`
+
+---
+
+### C27 — Studio layer visibility
+
+**Goal:** let an operator composite the broadcast like a vision mixer: hide or show the anchor with subtitles, the story cards with the next card, and the image screen independently, without stopping the show.
+
+**Changes**
+
+- Added three checkboxes to the studio panel: **Anchor + subtitles**, **Cards + next**, and **Image screen**.
+- `assets/studio.js` keeps the layer state and applies body classes (`is-anchor-hidden`, `is-cards-hidden`, `is-screen-hidden`); the scene, speech, timers, and story progress keep running while a layer is hidden.
+- `assets/studio.css` hides the corresponding elements: `.studio-stage` + `.studio-subtitle`, `.studio-lower-third` + `.studio-next`, and `.studio-wall-screen`.
+- New URL parameters `anchor=0`, `cards=0`, and `screen=0` mirror the toggles and are written back by `syncUrl()`, so a saved studio link restores the same compositing.
+- Keyboard shortcuts: `A` anchor, `T` cards, `S` screen.
+- README documents the controls, URL parameters, and shortcut additions.
+
+**Verification**
+
+- Toggled each layer on and off while a story was playing: the hidden layer disappeared, speech and progress continued, and switching it back showed the current story immediately.
+- Verified URL round-trip for `?anchor=0`, `?cards=0`, and `?screen=0`, including combinations with `?green=1` and `?images=0`.
+- Confirmed checkbox state, keyboard shortcuts, and panel hint stay in sync.
+- Checked 1600×900 and 390×844: hiding a layer does not shift the stage or the remaining overlays, and the taller control panel scrolls inside its own height on short previews instead of overflowing.
+
+**Key files:** `studio.html`, `assets/studio.js`, `assets/studio.css`, `README.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`
+
+---
+
+### C28 — Studio compositing and mobile controls
+
+**Goal:** keep the image screen visible in green-screen mode when the operator wants graphics keyed with the presenter, make the operator panel easier to scan, and ensure every desktop control is reachable on a phone.
+
+**Changes**
+
+- Green-screen styling no longer hides `.studio-wall-screen`; it hides the room, floor, grid, vignette, watermark, and `.screen-glow` only. The **Image screen** toggle and `?screen=` still control the screen itself, including while green is on.
+- `studio.html` rebuilds the panel into a fixed header (`ctrlHead`, `ctrlClose`) plus a scroll body (`ctrlScroll`) with sections: Quick presets, Broadcast, Voice & audio, Presenter, Story graphics, Playback.
+- Added preset buttons (`data-preset`): **Full studio**, **Graphics only**, **Presenter only**, **Green key**, **Green + screen**, and **Reset layout**. Presets change layers/backdrop only; they never stop the story, language, audio mix, or current action.
+- `assets/studio.js` adds `applyGreenState()`, `setGreenScreen()`, `LAYER_PRESETS`, `applyPreset()`, and `resetLayout()`. The green checkbox and `G` shortcut share the same path, and all layer toggles stay in sync with URL state.
+- `assets/studio.css` gives the panel a column layout, section grid, and card styling. At ≤900px the panel narrows and uses two columns; at ≤640px it becomes a near-full-screen scrollable sheet with safe-area padding. The wall screen and next card now stay visible at small sizes instead of being hidden.
+- `assets/styles.css` exposes the main-page player tools at ≤860px instead of hiding them, keeps the timing visible at narrower desktop widths, and at ≤620px uses a two-row dock so timing, speed, stop, and settings remain reachable. The settings popover is height-limited to stay inside the viewport, with safe-area offsets for the dock and toasts.
+
+**Verification**
+
+- Studio, 1600×900: green screen on with **Image screen** checked kept the wall screen at `display:block` (624×351); `?green=1&screen=0` hid it; toggling the checkbox hid/showed it live.
+- Presets: Full studio, Graphics only, Presenter only, Green key, and Green + screen produced the expected layer classes, body flags, and URL parameters; Reset layout restored shot/scene/model/card defaults; the header close button hid the panel.
+- Studio, 500×758 / 500×560 / 390×844: the panel opened at viewport bounds, `ctrlScroll` scrolled from top to the hint, no horizontal overflow, and the wall screen plus next card remained visible at reduced sizes.
+- Main page, 500×758 / 800×900 / 900×800: player tools were visible, speed/stop/settings/timing reachable, settings popover fully inside the viewport, and the language menu stayed on-screen with all 8 options.
+- Regression: `test_studio_layers.py` and `test_speech_sweep.py` pass with no failures, including green-screen layer combinations, speech continuity, and abbreviation-aware chunking.
+
+**Key files:** `studio.html`, `assets/studio.js`, `assets/studio.css`, `assets/styles.css`, `README.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`, `STREAMING.md`
+
+---
+
+### C29 — Direct studio placement
+
+**Goal:** let the operator position and resize the presenter and story graphic directly on the stage, with every value shareable through the URL, without scaling or cropping the story text.
+
+**Changes**
+
+- `studio.html` adds an **Arrange** section with **Arrange on stage**, **Reset placement**, **Copy studio link**, and a live readout. It also adds the hidden `layoutEditor` overlay (presenter/card frames plus four corner handles each), safe-area guides, and the floating `layoutToolbar` with Presenter/Story-card chips, Guides, Reset, Copy link, Done, and a keyboard hint.
+- `assets/studio.js` adds `numberParam()` and placement fields `modelX`, `modelY`, `modelScale`, `cardX`, `cardY`, `cardScale`, plus `arranging`, `arrangeTarget`, and `guides`. `applyPlacement()` writes additive CSS variables (`--model-dx`, `--model-dy`, `--model-zoom`, `--card-dx`, `--card-dy`, `--card-zoom`) on the body. `positionEditorFrames()` derives the presenter frame from the stage rect, shot/framing presets, and placement values, and tracks the story card from its live bounding rect.
+- Pointer drag moves the selected target in stage percentages (presenter) or viewport units (card). Corner handles resize the presenter based on the pointer's distance from the frame centre, and change the story card's width multiplier while keeping the opposite edge still. Arrow keys nudge by 1 (0.2 with `Alt`), `Shift`+arrow resizes, `Esc` exits, and `Done` returns to the normal studio. `setArrangeMode()` hides the operator panel, removes `is-idle`, hides the panel with CSS, and polls the card rect every 220ms while editing so reflow/transition changes keep the frame aligned.
+- `applyLayout()` calls `applyPlacement()`; `resetPlacement()` clears only free offsets; `resetLayout()` clears them too. `syncUrl()` writes each placement value only when it differs from its default (`0`, `0`, `1`, `0`, `0`, `1`). `copyStudioLink()` uses the Clipboard API with a selection fallback.
+- `assets/studio.css` layers the offsets over the existing `--model-x/-y/-scale` and `--card-x/-bottom/-width` presets. The story card uses `width: calc(var(--card-width) * var(--card-zoom))`, so resizing reflows text; the presenter uses `translate(...) scale(...)` with the added offsets. Arrange mode disables the transform transition for instant dragging, keeps the cursor visible, and provides desktop/mobile toolbar and 22px touch handles.
+- Documentation is updated across `README.md`, `STREAMING.md`, and `DEPLOYMENT.md`.
+
+**Verification**
+
+- Desktop, 1440×900: entered Arrange from the panel, both frames aligned with the rendered presenter and lower-third, and the panel/editor swapped cleanly. Dragging the card 40px right and 20px down wrote `cardX=2.78&cardY=2.46`; resizing from the south-east handle to 122% wrote `cardScale=1.22` and the card reflowed from 342px to 263px tall with no clipped content. Presenter corner resizing grew the zoom to 111% from the south-east and 129% from the north-west, and dragging back in shrank it again; arrow nudging added `modelX=3&modelY=2`, `Shift`+arrow raised `modelScale` to 1.13.
+- URL round-trip: reloading the copied URL restored all six placement values and the same card width/position. Reset placement removed the six parameters and restored the style variables to their defaults; Reset layout also restored shot/scene/preset defaults.
+- Layers and composites: hiding the card hid its frame, hiding the anchor hid the presenter frame, and both returned when shown again. `?green=1&screen=1` kept the screen visible and `screen=0` hid it while placement parameters were active.
+- Mobile, 500×674: the arrange toolbar fitted at 484px wide with two compact rows, frames tracked their graphics, `cardX=8&cardY=-1.48` was written by a 40px right/10px up drag, touch handles were 22px, and Done restored the hidden panel/cursor state.
+- No console/runtime errors observed; existing presets, layer toggles, speech, music, and green-screen paths were unchanged.
+
+**Key files:** `studio.html`, `assets/studio.js`, `assets/studio.css`, `README.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`, `STREAMING.md`
+
+---
+
+### C30 — Expanded Arrange targets
+
+**Goal:** make every practical broadcast overlay directly movable and resizable, including the image screen, next card, and subtitles, while keeping all placement values shareable through the URL and preserving text reflow.
+
+**Changes**
+
+- `studio.html` replaces the two Presenter/Story-card toolbar chips with a compact `layoutTargetSelect` covering presenter, story card, image screen, next card, subtitles, ticker, top bar, and watermark. It adds `screenFrame`, `nextFrame`, `subtitleFrame`, `tickerFrame`, `topbarFrame`, and `watermarkFrame` to the editor. The ticker exposes only its top handles and the top bar only its bottom handles so neither row puts handles off-screen. The top bar, ticker, and watermark receive stable ids.
+- `assets/studio.js` adds `ARRANGE_META`/`ARRANGE_ORDER` and state fields `screenX/Y/Scale`, `nextX/Y/Scale`, `subtitleX/Y/Scale`, `tickerX/Y/Scale`, `topbarX/Y/Scale`, and `watermarkX/Y/Scale`, each read through `numberParam()`. `targetElement()`/`targetFrame()` map each target to its live element and editor frame.
+- `applyPlacement()` now writes one `--<target>-dx`, `--<target>-dy`, and `--<target>-zoom` triple per target. `positionEditorFrames()` keeps the presenter's stage-derived frame and measures every other target from its rendered bounding rect, so reflow, scale, and translation are all reflected.
+- Resize strategies: presenter, top bar, and watermark use centre-distance uniform scaling; story card, image screen, next card, and subtitles change width with opposite-edge anchoring; ticker changes height from its top edge. Arrow nudging, `Shift`+arrow resizing, `Alt` fine steps, drag/resize, and `resetPlacement()` are generalized over all eight targets. `syncUrl()` writes every placement parameter and omits defaults (`0`, `0`, `1`).
+- `assets/studio.css` adds additive `translate`/`scale`/width/height variables for the six new layers. Width-based targets keep their text reflowing; subtitle zoom multiplies both max-width and font-size. During Arrange, hidden layers (including the lower third), empty subtitles, and empty next-card titles are revealed with editing placeholders; entry transforms and transitions are disabled so the frame hugs the final on-stream position. On phones the subtitle uses a zoomable width instead of `width:auto`, the toolbar becomes two rows with a full-width target picker, and selecting **Top bar** drops the toolbar below the top-bar frame so it remains touch-draggable.
+- Documentation is updated across `README.md`, `STREAMING.md`, `DEPLOYMENT.md`, and this checkpoint.
+
+**Verification**
+
+- Desktop, 1440×900: all eight frames appeared and tracked their graphics. Each new target moved and resized through synthetic pointer events and wrote its own URL parameters; representative results included `screenX=6.81&screenY=1.97&screenScale=1.13`, `nextScale=1.2`, `subtitleScale=1.11`, `tickerScale=2.32`, `topbarScale=1.1`, and `watermarkScale=3`. Reloading the copied URL restored every CSS variable exactly.
+- Reflow: widening the subtitles left `scrollHeight === clientHeight` (88px) with no horizontal overflow; widening the next card increased its width from 346px to 511px while keeping the existing two-line clamp. No text was transformed or cropped by the placement layer.
+- Arranging with cards/screen hidden revealed all eight frames and overlays for editing, then **Done**/`Esc` restored the hidden on-air layers. Green screen, presets, layer toggles, speech, music, and URL visibility parameters still passed regression checks. **Reset placement** cleared all 24 placement parameters; **Reset layout** also restored shot/scene defaults.
+- Mobile, 500px-wide preview: the target picker and actions fitted in two toolbar rows, all eight frames remained reachable, every new parameter survived a URL round-trip, and there was no horizontal document overflow.
+
+**Key files:** `studio.html`, `assets/studio.js`, `assets/studio.css`, `README.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`, `STREAMING.md`
+
+### C31 — Optional studio features
+
+**Goal:** add the practical studio capabilities that were previously only ideas — a capture-safe stream mode, manual breaking override, music ducking, branding, a rundown/timing panel, presentation templates, full-bleed photos, QR/social, sponsor slots, an offline card, subtitle styles, and combined look presets — without changing the default broadcast or breaking existing studio URLs.
+
+**Changes**
+
+- `assets/studio.js` adds `FEATURE_KEYS`/`FEATURE_PARAMS`, `state.features`, `feature(name)`, `setFeature()`, `applyFeatures()`, and `syncFeatureControls()`. All twelve flags are URL-backed (`stream`, `override`, `duck`, `brand`, `rundown`, `templates`, `photo`, `qr`, `sponsor`, `offline`, `substyle`, `looks`) and default off, so an existing link opens the original studio. `textParam()` and `hexParam()` join the existing `numberParam()`/`volumeParam()` helpers; all feature settings are restored from and written to `syncUrl()` only when non-default.
+- The feature engine is centralized in `applyFeatures()`, which toggles `is-feature-<key>` body classes and calls `applyBrand()`, `applyTemplates()`, `applySubtitleStyle()`, `applyPhotoMode()`, `applySocial()`, `applySponsorCard()`, `applyOfflineCard()`, `applyOverride()`, and `renderRundown()`.
+- **Stream mode:** `feature('stream')` auto-starts the broadcast, hides the start curtain, cursor, and status line, and makes a stage click ignore the panel; the `C` shortcut still opens it. `showControls()`/`hideControls()` also track `is-controls-open`.
+- **Manual override:** `setBreaking()`, `applyOverride()`, `fillOverride()`, `obreak`, and the push/clear controls cancel speech, cancel advance and sponsor timers, mirror the headline/source/summary into the lower third, replace the ticker, and restore the current story when cleared. The on-air bar sits above the ticker so it does not cover the presenter's face; lower third, subtitles, and next card hide while it is visible.
+- **Ducking:** `effectiveMusicVolume()` returns `musicVolume × duckVolume` while `state.ducking` is true. `setDucking()` is called from `startSpeech()`, pause/resume, `finishStory()`, `cancelSpeech()`, and voice checks, so the bed follows the speech lifecycle without changing the operator's music setting.
+- **Branding:** `applyBrand()` writes the name/tagline, optional logo (with fallback to the animated mark), watermark, photo watermark, and offline mark, and sets `--accent`/`--accent-deep` from a validated hex value.
+- **Rundown/timing:** `renderRundown()` builds rows with move-up/down, pin, remove, and per-story hold inputs. `storyHold`/`hold` sets a global hold; per-story `_hold` is session-only. `tickerSpeed` drives `setTicker()` (30–220 px/s). Sponsor insertion calls `maybeShowSponsor()` from `finishStory()`.
+- **Templates and subtitles:** `applyTemplates()` writes `body.dataset.ltTemplate` and the tag label; `applySubtitleStyle()` writes `body.dataset.subtitleStyle`. Six lower-third variants and five subtitle treatments live in CSS.
+- **Photo, social, sponsor, offline:** `setPhotoSource()` feeds the full-bleed layer from the same story image as the wall screen; the CSS hides it in green-screen, bare, Arrange, or image-hidden modes. `applySocial()` fills the handle/note and either uses `qrImage` or shows the decorative QR grid. `applySponsorCard()`/`maybeShowSponsor()` handle the timed bumper; `previewSponsor()` and `previewOffline()` expose the panel previews. `setOfflineCard()` is driven by a failed `loadNews()` and cleared on recovery.
+- **Look presets:** `LOOK_PRESETS` combine scene, template, subtitle style, accent, and the needed feature flags. `applyLook()` applies them; `clearLookOverride()` runs on a manual template, subtitle, or accent change so a reload cannot re-apply an old `look=` over the operator's edit.
+- `studio.html` adds the **Features** group and feature sections (override, rundown, branding, lower-third/subtitles, QR/social, sponsor, offline, look), the new overlay markup (`studioPhoto`, `studioBreaking`, `studioSocial`, `studioSponsor`, `studioOffline`), and brand hooks (`brandName`, `brandTag`, `brandLogo`, `photoBrand`, `watermarkText`).
+- `assets/studio.css` adds the feature overlays, template/subtitle variants, stream-mode rules, panel inputs/rundown rows, photo drift, and mobile layout. Breaking and sponsor graphics hide lower third/subtitles, the mobile QR card sits above the subtitle, and the photo watermark sits below the clock.
+
+**Verification**
+
+- A 33-check Firefox suite (`/tmp/opencode/verify_c31.py`) passed after the work: twelve checkboxes, every flag in the URL, stream auto-start/click safety/`C`, override push/clear/mirroring, brand name/tag/watermark/accent, template/tag, subtitle style, QR/sponsor/offline previews and copy, rundown rows and reorder, photo mode, look presets, URL round-trip, mobile panel geometry, and zero runtime errors.
+- Real speech/BGM measurement: base music `0.30`; during speech with `duck=1` it dropped to `0.054` (`0.30 × 0.18`); pause restored `0.30`; resume dropped again; `duck=0` stayed at `0.30`; toggling at runtime changed it immediately.
+- Sponsor insertion was exercised through the normal `finishStory()` path by stubbing the speech engine to finish instantly: `sponsorEvery=1` showed the bumper between stories, `sponsorEvery=3` kept the first two transitions clean, and pausing during the bumper kept the next story waiting until Play.
+- A simulated feed failure showed the offline card only with `offline=1`; reloading a working feed cleared it. `offline=0` showed no card.
+- Screenshots at 1440×900 and 500×674 confirmed the breaking bar clears the presenter's face, the sponsor bumper reads as one card, the mobile QR card clears the subtitle, the photo watermark clears the clock, and the mobile panel fits with all twelve checkboxes.
+- Arrange/regression suite (`/tmp/opencode/verify_expand.py`) passed 25/25 after the feature work: eight frames, drag/resize, text reflow, URL round-trip, hidden-layer editing, preset restore, green screen, layer toggles, and mobile toolbar layout.
+
+**Key files:** `studio.html`, `assets/studio.js`, `assets/studio.css`, `README.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`, `STREAMING.md`
+
+### C32 — Spoken manual overrides
+
+**Goal:** make the manual override a full broadcast item, not just a graphic: read the operator's breaking headline and summary with the active channel voice, across all eight languages, while keeping pause/resume, clear, reload restore, and the story rundown coherent.
+
+**Changes**
+
+- `UI` gains a localized `breaking` cue for every channel (`Breaking news`, `அவசரச் செய்தி`, `ब्रेकिंग न्यूज़`, `బ్రేకింగ్ న్యూస్`, `ബ്രേക്കിംഗ് ന്യൂസ്`, `ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್`, `ব্রেকিং নিউজ`, `ब्रेकिंग न्यूज`). The banner flag and the spoken intro both use it, and `.breaking-flag` no longer wraps on phones.
+- `overrideSpeechText()` builds the bulletin text from the cue, `ohead`, and `osummary`; `speakOverride()` stages it through the normal chunker, voice, pace, speech volume, watchdog, anchor gestures, and BGM ducking. If the operator supplied no headline or summary, the banner is intentionally silent.
+- `state.overrideSpeaking` routes chunk completion to `finishOverrideSpeech()` instead of `finishStory()`: the override marks itself read, restores music, and deliberately does not advance or start a sponsor. `updateProgress()` uses `finishActiveSpeech()` for both silent and watchdog completion.
+- `setBreaking(true)` and a second **Push override** start (or restart) the read, so edited copy can be re-announced without waiting for a new story. Pushing while paused stages the banner and Play reads it; clearing while paused calls `prepareStorySpeech()` so Play starts the current story from the top.
+- `setFeature('override', false)` stops override speech and restores the current story or stages it for Play. `skipStory()` ignores Next while the override owns the air. `beginBroadcast()` reads a restored `obreak=1` instead of starting story 0, and `switchLanguage()` re-reads the override with the new channel voice. A voice change during override speech restarts the read with the selected voice.
+
+**Verification**
+
+- `/tmp/opencode/verify_override_tts.py`: **57/57** checks. All eight languages produced utterances tagged `ta-IN`, `en-IN`, `hi-IN`, `te-IN`, `ml-IN`, `kn-IN`, `bn-IN`, and `mr-IN` containing the localized cue, headline, and summary; the banner stayed on air with no story advance.
+- Mid-broadcast push, second-push re-read, clear-to-normal-speech, pause/resume chunk restart, feature disable, and `stream=1` + `obreak=1` auto-read all passed. Disabling the feature removed the banner and resumed the story; the restored stream link read the override without a click.
+- Real-engine check: `speechSynthesis.speaking` was true during the override, BGM dropped `0.30 → 0.054`, pause stopped speech and restored `0.30`, and Play produced another ducked utterance.
+- `/tmp/opencode/verify_regression.py`: **18/18** checks covering URL round-trip/reload, branding, QR, sponsor and offline previews, sponsor insertion, offline failure card, look-preset ownership, normal broadcast startup, and the eight-target Arrange picker.
+- Screenshots at 1440×900 and 500×674 with English, Hindi, and Tamil copy confirmed the localized flag fits, the banner stays above the ticker, and the panel hint reads correctly.
+
+**Key files:** `assets/studio.js`, `assets/studio.css`, `studio.html`, `README.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`, `STREAMING.md`
+
+### C33 — Override desk and enlarged media moments
+
+**Goal:** extend the manual override from one quick banner into a small breaking desk: several complete topics, each with text and optional media, read through the normal speech pipeline, with the topic's image or video shown on the wall screen during the read and once on the enlarged screen after it.
+
+**Changes**
+
+- The operator panel gains **Studio** and **Override desk** tabs. Both panes live in the same panel and use `display: contents` so existing layout and mobile CSS keep working; the existing Manual override checkbox still controls the whole feature.
+- Topic shape: `{ id, headline, source, summary, ticker, image, imageRemote, imageName, hasImage, video, videoRemote, videoName, hasVideo, fullscreen }`. The desk holds up to `TOPIC_LIMIT = 12` topics; `TOPIC_MEDIA_HOLD = 8000` and `TOPIC_MEDIA_DELAY = 600` control the post-read photo and the beat before it.
+- Text is serialized to `localStorage` under `on-studio-override-topics`. Uploaded blobs are written to IndexedDB (`on-studio-override-media`) with `URL.createObjectURL` at runtime; remote `https:` URLs are sanitized by `safeUrl()`, while `safeMediaUrl()` additionally permits runtime `blob:` sources. Cleared media revokes its object URL and deletes the stored blob.
+- `speakOverride()` no longer treats a full-screen video as a replacement for the read. Every topic goes through `overrideSpeechText()`, `splitChunks()`, the selected voice, pace, volume, watchdog, anchor gestures, and BGM ducking. A topic with no headline/summary still marks itself read and presents its media immediately.
+- `finishOverrideSpeech()` calls `scheduleTopicMediaAfterSpeech()`, which waits `TOPIC_MEDIA_DELAY` and then calls `presentTopicMediaAfterSpeech()`. `state.mediaPresentedTopicId` guards the one presentation per read, so watchdog/chunk/manual completion cannot replay it; `resetTopicMediaPresentation()` clears the guard when a read starts, allowing an explicit **Re-read** to present again.
+- `showTopicMediaStage()` handles both media kinds. Photos use `<img id="videoStageImage">` with `object-fit: contain`; videos use `<video id="videoStagePlayer">` and `player.muted = !topic.fullscreen`, so **Full screen + audio** adds the soundtrack rather than skipping the read. Photos schedule `TOPIC_MEDIA_HOLD`; videos close on `ended`. Videos get one muted fallback if audible autoplay is blocked, keeping native controls reachable for unmuting. Opening the stage calls `hideControls()` when the panel is open, so the media fills the screen and its Close button is not buried under the panel. `clearStatus()` dismisses the operator toast at the same moment, so no "topic on air" notice sits over the media; later errors still re-show a status.
+- `setStageVideoSound()` owns runtime sound changes for the enlarged video: it sets `muted`/`defaultMuted`, resumes playback if unmuting paused it, and on a blocked audible attempt falls back to muted playback with the native controls and a status message, so the one-play moment never freezes.
+- `hideVideoStage()` is now the shared teardown for both kinds: it clears the photo timer, the pending presentation timer, media sources, and the `is-video-stage` body class, then restores BGM through `syncBgm()`. `togglePause()` branches by `state.mediaStageMode`: video pause/play, or an exact remaining-time freeze/resume for the photo hold. The stage bar auto-hides after 3.2 s; `Esc`, **Close**, clearing the override, removing the topic, and switching topics dismiss it.
+- `renderTopicScreen()` gives topic video priority over image on the wall screen and respects the existing **Image screen** layer toggle. `active topic id` travels as `otopic` only while the override is live; `obreak=1` restores that card and its media after **Go live** (or automatically with `stream=1`).
+- Local `server.py` CSP was corrected for the new sources: `img-src 'self' data: https: blob:` and `media-src 'self' blob: https:`. The static build needs no change; on GitHub Pages the uploaded blobs are browser-local and remote media should use `https:` URLs.
+
+**Verification**
+
+- `/tmp/opencode/verify_topic_desk.py`: **44/44** checks. Desk tabs, add/reorder/remove, wall image and video during the read, the enlarged photo (7.9 s observed hold), no self-replay, re-read, Pause holding the photo for 9 s and Play finishing the remaining time, enlarged video muted by default and with sound under the checkbox, one play per read, media-only topics, `otopic` restore, legacy override with no media stage, CSP strings, and a 500 px phone layout without horizontal overflow.
+- `/tmp/opencode/verify_override_regression.py`: **14/14** checks covering the legacy quick override (banner, Pause/Play, no advance, Clear-to-story), normal story advance, `stream=1` + `obreak=1` auto-read, the disabled audio checkbox without video, and video priority when a topic has both media.
+- Production-readiness browser audit: **85/85** checks across 1440×900, 820×600, and 500×674. Covers console/CSP/resource cleanliness, panel fit and scrolling, long text/URL wrapping, 12-topic cap, image and video stages, unobstructed Close, video self-close, the post-read stage timing, the 8-second photo hold, desk persistence, the panel tucking away when the stage opens, and no operator toast over the media.
+- Lifecycle regression with trusted clicks: **15/15** checks. Legacy override push/clear remains media-free, reorder works, wall media and `otopic` restore work, and **Full screen + audio** plays the enlarged video with sound; blocked audible autoplay keeps muted playback alive rather than freezing.
+- Headless Firefox 160 was driven through Marionette using temporary local test assets; the audible-autoplay fallback was exercised with a long video.
+
+**Key files:** `assets/studio.js`, `assets/studio.css`, `studio.html`, `server.py`, `README.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`, `STREAMING.md`
+
+---
+
 ## 4. Architecture
 
 ### 4.1 High-level shape
@@ -1264,12 +1481,13 @@ browser → server.py → feeds.json → publisher RSS
 | `index.html` | Start-page shell | Hero, on-air panel, stories, queue, sources, player, settings, anchor stage |
 | `studio.html` | Broadcast shell | 16:9 stage, wall screen, overlays, start curtain, controls |
 | `assets/app.js` | Main reader | RSS fetch, rendering, queue, TTS, preferences, anchor bridge |
-| `assets/studio.js` | Broadcast controller | News load, scenes, wall screen, lower-thirds, TTS, actions, keyboard, URL state |
+| `assets/studio.js` | Broadcast controller | News load, scenes, wall screen, lower-thirds, layer visibility, optional feature engine, TTS, actions, keyboard, URL state |
 | `assets/anchor.js` | 3D presenter | Model load, lip sync, gestures, actions, shots, public API |
 | `assets/languages.js` | Registry + translations | Eight language entries, eight full `I18N` blocks, order |
+| `assets/speech-text.js` | Speech text segmentation | Sentence/abbreviation-aware splitting shared by the reader and studio |
 | `assets/offline-tts.js` | Neural fallback voice | Transformers.js + MMS checkpoints |
 | `assets/styles.css` | Start-page design system | Themes, layout, player, anchor stage, responsive rules |
-| `assets/studio.css` | Broadcast styling | Scenes, wall screen, overlays, green/bare modes, safe margins |
+| `assets/studio.css` | Broadcast styling | Scenes, wall screen, overlays, feature layers, templates/subtitle styles, green/bare modes, safe margins |
 | `assets/model.glb` | Avatar asset | ARKit blendshapes, 73 joints, no clips |
 | `assets/favicon.svg` | Brand mark | Also used in README |
 | `server.py` | Live server | Static files, RSS fetch/normalise/cache, health, CSP |
@@ -1289,8 +1507,8 @@ browser → server.py → feeds.json → publisher RSS
 
 | Page | Scripts |
 | --- | --- |
-| `index.html` | `languages.js` and `app.js`, both `defer`, classic scripts |
-| `studio.html` | `languages.js` classic, `studio.js` as `type="module"` |
+| `index.html` | `languages.js`, `speech-text.js`, and `app.js`, all `defer`, classic scripts |
+| `studio.html` | `languages.js` and `speech-text.js` classic, `studio.js` as `type="module"` |
 
 `anchor.js` is never loaded by a `<script>` tag. It is dynamically imported by `app.js` or `studio.js`, so a CDN failure cannot block first paint.
 
@@ -1444,7 +1662,8 @@ The main app paginates at 9 stories per page. The studio uses up to 60 stories f
 
 ```text
 articleSpeechText(article)
-  → splitSpeechChunks() at sentence boundaries, max 120 chars
+  → splitSpeechChunks() → ONSpeechText.splitChunks() at sentence boundaries,
+    per-language limit (about 115–176 characters / 12 seconds)
   → for each chunk:
        SpeechSynthesisUtterance
        voice = best match for language
@@ -1600,25 +1819,27 @@ The stage is a 16:9 screen with:
 - Ticker: two duplicated text segments that scroll as one seamless loop and start visible instead of entering from off-screen.
 - Subtitles: the current spoken chunk, shown in a band above the ticker and cleared on pause, story end, skip, or language change.
 - Watermark.
+- Optional layers: a full-bleed story photo, a bottom breaking bar, a QR/social card, a sponsor bumper, and a full-stage offline/technical-difficulty card.
 - Start curtain with a **Go live** button.
-- Operator controls, opened by clicking the studio and closed by clicking outside, clicking the studio again, or pressing `H`.
+- Operator controls, opened by clicking the studio and closed by clicking outside, clicking the studio again, or pressing `H`. In stream mode, only `C` opens it.
 - Status line for polite announcements.
 
 ### 8.2 Startup sequence
 
 ```text
 init()
-  → applyChrome()
+  → applyChrome()                (layout + applyFeatures)
   → start clock
   → buildControls()
   → bindEvents()
   → syncUrl()
-  → mountAnchor()               (async, not blocking)
-  → refreshVoices()             (starts immediately, concurrent with loadNews)
+  → if looks=1 and look≠none: applyLook(look)
+  → mountAnchor()                (async, not blocking)
+  → refreshVoices()              (starts immediately, concurrent with loadNews)
   → loadNews()
   → await refreshVoices()
   → applyChrome()
-  → if autoplay=1: beginBroadcast()
+  → if autoplay=1 or stream=1: beginBroadcast()
     else: show start curtain
 ```
 
@@ -1626,40 +1847,161 @@ init()
 
 Important fields in `state`:
 
-- `lang`, `shot`, `green`, `bare`, `images`, `autoActions`, `autoAdvance`, `allowControls`, `rate`.
+- `lang`, `shot`, `green`, `bare`, `images`, `autoActions`, `autoAdvance`, `allowControls`, `rate`, `music`.
+- `showAnchor`, `showCards`, `showScreen` for the compositing layers.
+- `musicVolume`, `speechVolume` for the independent audio mix.
 - `modelSize`, `modelAlign`, `modelLevel`, `cardSize`, `cardAlign`, `cardLevel`.
+- `modelX`, `modelY`, `modelScale`, `cardX`, `cardY`, `cardScale`, `screenX`, `screenY`, `screenScale`, `nextX`, `nextY`, `nextScale`, `subtitleX`, `subtitleY`, `subtitleScale`, `tickerX`, `tickerY`, `tickerScale`, `topbarX`, `topbarY`, `topbarScale`, `watermarkX`, `watermarkY`, and `watermarkScale` for free placement, plus `arranging`, `arrangeTarget`, and `guides`.
+- `features` (one boolean per `FEATURE_KEYS` entry), `duckVolume`, `ducking`, `breaking`, `overrideSpeaking`, `overrideSpoken`, `overrideHeadline`, `overrideSource`, `overrideSummary`, `overrideTicker`, `overrideTopics`, `activeTopicId`, `brandName`, `brandTag`, `brandAccent`, `brandLogo`, `watermarkText`, `tickerSpeed`, `storyHold`, `template`, `subtitleStyle`, `look`, `qrText`, `qrNote`, `qrImage`, `sponsorText`, `sponsorImage`, `sponsorEvery`, `sponsorDuration`, `sponsorCount`, `sponsorActive`, `offlineTitle`, `offlineText`, and `offlineActive`.
+- Media-stage state: `videoStageActive`, `mediaStageMode` (`image`/`video`), `mediaStageTopicId`, `mediaStageTimer`, `mediaStageRemaining`, `mediaStageStartedAt`, `mediaStageSoundBlocked`, `mediaPresentTimer`, and `mediaPresentedTopicId` (the per-read one-presentation guard).
 - `started`, `paused`, `stories`, `index`, `source`, `token`.
 - `chunks`, `chunkIndex`, `chunkChars`, `storyChars`, `storyDuration`, `playElapsed`, `storyActive`, `silent`.
 - `speechAvailable`, `voices`, `voice`, `voiceByLang` (restored from `on-studio-voices`).
-- `chunkTimer` for the pause between chunks; `advanceTimer` for the gap before the next story.
+- `chunkTimer` for the pause between chunks; `advanceTimer` for the gap before the next story; `sponsorTimer` for the bumper; `offlinePreviewTimer` for the offline preview.
 
 `token` is incremented on language changes, skips, and pause/resume, so stale speech callbacks cannot advance or speak over the new state. `testToken` separately invalidates voice-check utterances.
 
 ### 8.4 Controls
 
-- Language select.
-- Voice select (curated and scored for the active language; disabled when no voice exists).
-- Speech pace select (`0.8`–`1.3` multipliers, plus any custom `?rate=`) and **Test voice**.
-- Shot select.
-- Scene select (Newsroom, Amber desk, Teal studio, Midnight, Crimson, Graphite).
-- Model size, alignment, and height selects.
-- Card size, alignment, and height selects.
-- Action buttons (sixteen): walk, run, wave, wave left, point, point left, present, weigh, explain, chop, sporty, stretch, walk in, walk out, run in, run out.
-- Auto actions checkbox.
-- Green screen checkbox.
-- Auto advance checkbox.
-- Wall-screen photos checkbox (`images=0` when off; the branded screen fallback remains).
-- Pause/play.
-- Next story.
-- Hide.
+The panel has a fixed header (`ctrlHead`, `ctrlClose`) and a scroll body
+(`ctrlScroll`) grouped into these sections:
 
-`applyLayout()` mirrors the six layout fields to `body.dataset` and back to the selects. `applyChrome()` also writes `body.dataset.scene` and the scene select. CSS owns the actual numbers, so the JS never touches canvas, card, or backdrop geometry directly. `syncUrl()` writes a layout parameter only when it differs from its default; the defaults are `medium`, `center`, `normal`, `standard`, `left`, `normal`. `scene` is written only when it is not `newsroom`.
+- **Quick presets:** Full studio, Graphics only, Presenter only, Green key,
+  Green + screen, and Reset layout.
+- **Features:** twelve enable/disable checkboxes, one per optional capability.
+- **Manual override:** on-air switch, headline/source/summary/ticker fields,
+  **Push override**, and **Clear**.
+- **Override desk** (separate tab): topic cards with headline/source/summary/
+  ticker, image/video file or URL fields, per-topic **Full screen + audio**,
+  plus **On air**, **Previous**, **Next**, reorder, and remove controls.
+- **Story rundown & timing:** ticker-speed slider, global story hold, and the
+  live rundown rows. Each row has a hold field plus move-up/down, pin, and
+  remove controls.
+- **Branding:** brand name, tagline, accent colour, logo URL, and watermark
+  text.
+- **Lower-third & subtitles:** lower-third template and subtitle style.
+- **QR / social card:** handle, caption, and optional QR image URL.
+- **Sponsor slot:** sponsor text, optional image, frequency, duration, and
+  **Show sponsor**.
+- **Offline card:** title, message, and **Show card**.
+- **Look presets:** current/breaking/minimal/branded looks.
+- **Broadcast:** language, shot, scene, and green screen.
+- **Voice & audio:** voice, speech pace, speech/music volume, **Test voice**, and
+  background music.
+- **Presenter:** model size, alignment, height, and the anchor/subtitles layer
+  toggle.
+- **Story graphics:** card size, alignment, height, and the cards/next,
+  image-screen, and wall-screen-photo toggles.
+- **Arrange:** **Arrange on stage**, **Reset placement**, **Copy studio link**,
+  and the live placement readout. The floating editor toolbar carries the
+  eight-target picker, guides, Reset, Copy link, Done, and the active-target
+  readout.
+- **Playback:** the sixteen action buttons (walk, run, wave, wave left, point,
+  point left, present, weigh, explain, chop, sporty, stretch, walk in, walk out,
+  run in, run out), auto-actions, auto-advance, pause/play, next story, and hide.
+
+`applyGreenState()` and `setGreenScreen()` keep the green checkbox, `G` shortcut,
+body class, and anchor API in sync. `applyVisibility()` owns the three layer
+classes and checkbox state. `applyPreset()` changes only the layer/backdrop
+fields, while `resetLayout()` restores the framing, card, and placement defaults.
+
+`applyLayout()` mirrors the six preset fields to `body.dataset`, then calls
+`applyPlacement()` for the free offsets. `applyChrome()` also writes
+`body.dataset.scene` and the scene select. CSS owns the actual numbers, so the
+JS never touches canvas, card, or backdrop geometry directly. Placement is
+written as body CSS variables (`--<target>-dx`, `--<target>-dy`,
+`--<target>-zoom` for presenter, card, screen, next, subtitle, ticker, top bar,
+and watermark) layered over the preset variables. `syncUrl()` writes a preset
+parameter only when it differs from its default; the defaults are `medium`,
+`center`, `normal`, `standard`, `left`, `normal`. Placement defaults are all
+zero except the eight scale multipliers, which default to `1`. `scene` is
+written only when it is not `newsroom`.
+
+Arrange mode is a separate editing layer: `setArrangeMode(true)` hides the panel,
+adds `is-arranging`, removes `is-idle`, and shows `layoutEditor` plus
+`layoutToolbar`. `positionEditorFrames()` recomputes the presenter frame from the
+stage rect, shot transform, presets, and placement values, and copies the live
+bounding rect of every other target. `ARRANGE_META` declares each target's
+offset basis and resize strategy: uniform centre scaling for the presenter, top
+bar, and watermark; width scaling with opposite-edge anchoring for the card,
+screen, next card, and subtitles; height scaling for the ticker. Pointer handlers
+update the placement state and call `applyPlacement()`; `syncUrl()` runs on
+pointer-up so a drag does not flood the history API. Keyboard nudging is handled
+before the broadcast shortcuts, so `ArrowRight` no longer skips a story while
+arranging. `Esc` or **Done** exits and restores the idle cursor and the normal
+layer visibility.
 
 `populateVoiceControl()` rebuilds the picker from `voicesForLanguage()` and selects `state.voice`. `syncPaceControl()` renders the multiplier options and the current value. A voice change stores the `voiceURI` in `voiceByLang`, saves `on-studio-voices`, and restarts an active unpaused story. A pace change updates `state.rate`, syncs the URL, and applies from the next chunk. **Test voice** speaks the language's sample phrase only when no story is active.
 
 The panel is opened only by a click on the studio (or `C`), never by mouse movement. A document-level click handler toggles it and ignores clicks inside `#studioControls`, the start curtain, links, buttons, selects, inputs, textareas, and labels, so using a control does not close the panel. `showControls()` forces a reflow before adding `is-open` and does not schedule an auto-hide; `hideControls()` runs from a second studio click, a click outside the panel, the **Hide** button, or `H`. `bare=1` and `controls=0` prevent the panel from appearing in a capture, and the cursor is hidden whenever the panel is closed.
 
-### 8.5 Broadcast flow
+### 8.5 Optional feature engine
+
+`state.features` is built from `FEATURE_KEYS`/`FEATURE_PARAMS` at load:
+`params.get(key) === '1'`. `feature(name)` is the single read path used by the
+broadcast code, and `setFeature(name, on)` writes the flag, clears any temporary
+state that no longer applies, calls `applyFeatures()`, then `syncUrl()`.
+
+`applyFeatures()` toggles `is-feature-<key>` on `<body>` (plus `is-stream`) and
+calls the per-feature appliers:
+
+- `applyBrand()`: name, tagline, logo/fallback, watermark, photo watermark, and
+  validated accent variables.
+- `applyTemplates()` / `applySubtitleStyle()`: `body.dataset.ltTemplate` and
+  `body.dataset.subtitleStyle`.
+- `applyPhotoMode()`: the `is-photo-mode` class and photo layer visibility. The
+  photo source comes from the same `story.image` as the wall screen, so missing
+  or unsafe images fall back to the gradient.
+- `applySocial()`, `applySponsorCard()`, `applyOfflineCard()`, `applyOverride()`,
+  and `renderRundown()`: text, image, and visibility for the optional layers.
+
+Lifecycle hooks:
+
+- **Speech/ducking:** `startSpeech()` and resume call `setDucking(true)`;
+  `finishStory()`, `cancelSpeech()`, pause, and voice checks call
+  `setDucking(false)`. `effectiveMusicVolume()` is the only place the duck
+  multiplier is applied.
+- **Advance/sponsor:** `finishStory()` schedules the normal advance; the timer
+  runs `maybeShowSponsor(callback)`, which increments `sponsorCount`, shows the
+  bumper when `count % sponsorEvery === 0`, and calls the callback after
+  `sponsorDuration`. If the operator pauses during the bumper, the callback is
+  replaced by `resumeAdvance`, so Play starts the next story. Skip and override
+  clear `sponsorTimer` and hide the card.
+- **Override:** `setBreaking(true)` cancels the story speech and timers, hides
+  subtitles, fills the banner/lower third, sets `obreak=1`, and calls
+  `speakOverride()` to read the localized cue plus the active topic (or
+  `ohead`/`osummary`) with the active voice. `finishOverrideSpeech()` ends the
+  read without advancing and schedules the topic's one enlarged media moment;
+  `state.overrideSpeaking` routes chunks there instead of `finishStory()`.
+  Pausing keeps the chunk index and Play re-speaks it, or freezes/resumes the
+  photo hold or video once the read is done. `setBreaking(false)` clears the
+  timers and media stage, rebuilds the normal ticker, and re-renders or
+  re-speaks the current story; when paused it calls `prepareStorySpeech()` so
+  Play starts from the top. A second Push re-reads edited copy, and
+  `switchLanguage()` re-reads the override with the new channel voice.
+- **Override desk:** `activateTopic()` / `stepTopic()` swap the active card
+  without touching the rundown, `renderTopicScreen()` gives the wall screen the
+  topic's video or image, and `refreshActiveTopic()` re-reads a card whose
+  fields or media changed. `showTopicMediaStage()`, `hideVideoStage()`,
+  `scheduleTopicMediaAfterSpeech()`, and `presentTopicMediaAfterSpeech()` own
+  the post-read stage; `persistTopics()` / `hydrateTopicMedia()` own the
+  localStorage + IndexedDB round trip.
+- **Offline:** `loadNews()` calls `setOfflineCard(true)` when the snapshot and
+  fallback fetch both fail, and `applyStoryPayload()` clears it when a usable
+  list arrives.
+- **Rundown:** reorder/pin/remove mutate the in-memory `state.stories` and
+  rebuild the ticker; `_hold` is per-story session state. `storyHold` and
+  `tickerSpeed` are URL-backed.
+- **Looks:** `applyLook()` applies a preset and enables the template/subtitle
+  flags it needs. A manual template, subtitle, or accent change calls
+  `clearLookOverride()` so the URL drops `look=` and the reload cannot override
+  the operator.
+
+`syncUrl()` writes a feature flag only when it is on, and a feature setting
+only when the feature is on and the value differs from its default. Per-story
+rundown order/holds are intentionally not serialized.
+
+### 8.6 Broadcast flow
 
 - On start, the curtain hides and `beginBroadcast()` plays `walkIn` when auto-actions are enabled.
 - `applyChrome()` calls `applyLayout()`, so the saved presenter/card framing is applied before the first frame and whenever the language or shot changes.
@@ -1671,12 +2013,12 @@ The panel is opened only by a click on the studio (or `C`), never by mouse movem
 - Pause hard-cancels speech and keeps `chunkIndex`; Play re-speaks that chunk. Native pause is used only for the main reader's offline audio.
 - Story end plays the next entry from `LIVE_ACTIONS` (broadcast poses plus in-place walk/run; no locomotion in `close`), then advances after a short "next in" interval. The anchor's random auto-actions continue during speech and wait for any running action to finish.
 - After the last story, it loops unless `advance=0`.
-- Green screen toggles the background and shadow together and hides the wall screen, lower-third, and room chrome.
+- Green screen toggles the background and shadow together and hides the room chrome/set, while leaving the wall screen and lower-third available for compositing; use the layer toggles or `anchor=0`/`cards=0`/`screen=0` to remove them.
 - Language switch resets the old voice, resolves the new channel's voice *before* fetching news, updates the picker, reloads news, and re-enters from the side when started.
 - Voice change during an active unpaused story restarts that story from the first chunk, so the operator hears the new engine immediately.
 - Pace change applies from the next chunk and persists as `rate` in the URL.
 
-### 8.6 Failure behaviour
+### 8.7 Failure behaviour
 
 | Failure | Behaviour |
 | --- | --- |
@@ -1686,6 +2028,13 @@ The panel is opened only by a click on the studio (or `C`), never by mouse movem
 | Speech blocked | Shows status, keeps overlays moving |
 | Voice error mid-story | Retries that chunk once with the browser default voice, then continues silently |
 | Slow or failed news fetch on language switch | Voice picker still updates first; news then falls back to snapshot/offline |
+| Feed failure with `offline=1` | Shows the configured technical-difficulty card; clears when a usable list loads |
+| Override has no headline/summary | Banner stays as a silent graphic; no empty utterance is queued |
+| No installed voice for the channel | Override banner still shows; the broadcast runs silently and the status line explains why |
+| Speech engine stalls during override | The normal watchdog/estimated-duration stop ends the read without advancing the story |
+| Photo mode image missing, unsafe, or `images=0` | Full-bleed layer falls back to the scene gradient; no broken image |
+| Brand or sponsor image missing/unsafe | Hides the image and keeps the mark/text fallback |
+| Sponsor bumper interrupted by pause | Bumper finishes, then Play advances to the next story |
 | WebGL fails | Orb stays, audio and overlays continue |
 | CDN fails | Orb stays, audio and overlays continue |
 | Story never ends | Hard-stop watchdog advances after the estimated timeout |
@@ -1800,7 +2149,7 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 - Presenter size scales the whole canvas. In the `close` shot, `large` can crop the top of the head; use `medium` or `modelLevel=low` for tight framing.
 - Layout preferences live in the URL, not `localStorage`, so each operator is responsible for saving their studio URL.
 - Pause restarts the interrupted speech chunk from its beginning. This is deliberate because native browser pause is unreliable; a few words may repeat.
-- The wall screen hides below 640 px and in green-screen/bare modes. It shows a branded fallback when `images=0` is set or a publisher photo is missing, blocked, or unsafe. A displayed photo keeps its original aspect ratio and is letterboxed rather than cropped. Publisher photos are optional and can fail without stopping the bulletin.
+- The wall screen stays available at phone widths (scaled down) and in green-screen mode when **Image screen** is on. Bare mode, the **Image screen** toggle, and `?screen=0` hide it. It shows a branded fallback when `images=0` is set or a publisher photo is missing, blocked, or unsafe. A displayed photo keeps its original aspect ratio and is letterboxed rather than cropped. Publisher photos are optional and can fail without stopping the bulletin.
 - Subtitles are visible whenever the anchor speaks, except in bare mode. They mirror the current speech chunk and are not a separate translation track.
 
 ### 11.4 Data and deployment
@@ -1895,9 +2244,9 @@ Confirm:
 9. Switch through all six scenes. Confirm the room, practical lights, floor, wall grid, and screen glow change, and that a non-default scene is written to `?scene=` and restored on reload.
 10. Confirm the wall screen shows the article photo when one exists. Check `object-fit` is `contain` and the photo keeps its natural aspect ratio; use a portrait or square image and confirm dark letterbox bars rather than a crop. Confirm the fallback is hidden while the photo is visible.
 11. Confirm the wall screen falls back to the branded ON panel on a broken URL, and switches to that fallback with **Wall screen photos** or `?images=0`. Confirm the lower-third itself has no photo.
-12. Check the wall screen at `1920×1080`, a laptop-sized preview, and a phone-width preview; it should hide at phone width. With the default card it clears the lower-third horizontally; with **Centre** or **Right** card alignment it should lift clear of the card and stay below the clock.
+12. Check the wall screen at `1920×1080`, a laptop-sized preview, and a phone-width preview; it should remain visible and scale down at phone width. With the default card it clears the lower-third horizontally; with **Centre** or **Right** card alignment it should lift clear of the card and stay below the clock.
 13. Watch the subtitles while the anchor reads. Each spoken chunk should appear in the band above the ticker; the caption should stay through the gap and change with the next chunk. Pause must clear it, Play must restore the current chunk, and a skip or language change must clear it.
-14. Confirm green-screen and bare modes hide the wall screen and subtitles along with the other overlays, and that bare mode hides the controls too.
+14. Confirm green-screen mode removes the room chrome, floor, grid, watermark, and screen glow but leaves the wall screen visible when **Image screen** is checked; confirm bare mode hides the overlays and controls, and that `?screen=0` hides the screen in either mode.
 15. Confirm the **Voice** picker lists voices for the active language (or shows the no-voice warning with the control disabled). In each language, press **Test voice** while no story is playing and confirm the sample is audible, intelligible, and captioned.
 16. Change the voice during an active story; it should restart immediately with the new voice. Change the pace and confirm the next chunk uses the new speed.
 17. Set pace to `0.8`; confirm `rate=0.80` appears in the URL. Reload and confirm both the select value and the per-language voice are restored.
@@ -1906,7 +2255,7 @@ Confirm:
 20. Try all sixteen action buttons; each should play and return to a broadcast pose. With auto-actions on, let several stories finish and confirm the transition poses keep changing through the full live rotation.
 21. Toggle auto-actions, green screen, auto-advance, and wall-screen photos.
 22. Press `Space`, `N`, `G`, `H`, `C`, and `1`–`8`.
-23. Reload with `?green=1`; confirm the background is `#00b140`, the wall screen is hidden, and the shadow is gone.
+23. Reload with `?green=1`; confirm the background is `#00b140`, the room chrome and shadow are gone, and the wall screen is still visible when **Image screen** is checked. Add `&screen=0` and confirm the screen disappears.
 24. Reload with `?bare=1`; confirm no overlays, subtitles, or controls are visible.
 25. Reload with `?autoplay=1&controls=0`; confirm unattended start and that layout still applies.
 26. Reload with `?actions=0`; confirm auto-actions stay off.
@@ -2181,7 +2530,7 @@ Keep browser tests tolerant of zero voices; assert layout and state transitions,
 - `bare=1` hides every overlay and control, including subtitles.
 - `green=1` sets `#00b140` and hides the shadow.
 - The lower-third stays in the lower-left safe area and the wall screen in the upper-right safe area; verify neither covers the presenter at 16:9 and at small preview widths.
-- The wall screen sits behind the presenter (`z-index` below the stage) and above the room. It is hidden in green-screen, bare, and phone-width previews.
+- The wall screen sits behind the presenter (`z-index` below the stage) and above the room. It stays available in green-screen and phone-width previews when **Image screen** is on; bare mode, the toggle, and `?screen=0` hide it.
 - Wall-screen photos preserve their source aspect ratio (`object-fit: contain`); never switch back to `cover` without an explicit cropping decision.
 - Subtitles follow speech chunks, clear on pause/end/skip/language change, stay clear of the default lower-third, and are hidden in bare mode.
 - The wide shot shifts the presenter slightly left, not right, so the lower-third and screen stay clear. Keep that offset in sync if either safe area changes.
