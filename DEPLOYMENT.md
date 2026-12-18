@@ -24,7 +24,7 @@ The only moving part is the snapshot workflow: a scheduled GitHub Action fetches
 
 Static hosting reads `data/news-<lang>.json` first and falls back to `data/fallback-<lang>.json`. It never needs the Python server.
 
-Current payload is roughly **28 MB total**: about 27 MB of assets (`model.glb` ≈ 11 MB, `on_news_bgm.flac` ≈ 16 MB) plus about 1.3 MB of JSON. That is well inside GitHub Pages limits.
+Current repository payload is roughly **63 MB total**: the two avatar models (`female_model.glb` ≈17.8 MB default, `male_model.glb` ≈11.5 MB), `on_news_bgm.flac` ≈16 MB, plus about 16 MB of code, vendored Ninada runtime, JSON snapshots, and other assets. A reader downloads only its selected model, so a default visit transfers the female GLB, not both. That is well inside GitHub Pages limits.
 
 ---
 
@@ -63,7 +63,7 @@ If the repository already exists, just push the current contents.
 1. Create a new repository on GitHub.
 2. Use **Add file → Upload files**.
 3. Upload the repository contents, keeping the folder structure.
-4. The web uploader accepts up to **100 files at a time** and **25 MiB per file**. `model.glb` (11 MB) and `on_news_bgm.flac` (16 MB) are under that per-file limit, but upload them separately if the batch fails.
+4. The web uploader accepts up to **100 files at a time** and **25 MiB per file**. `female_model.glb` (17.8 MB), `male_model.glb` (11.5 MB), and `on_news_bgm.flac` (16 MB) are under that per-file limit, but upload the large media files separately if the batch fails.
 5. Commit to `main`.
 
 The web uploader is fine for a one-time publish, but the snapshot workflow needs a real repository and Actions enabled.
@@ -238,7 +238,7 @@ Official limits (see [GitHub Pages limits](https://docs.github.com/en/pages/gett
 
 Notes:
 
-- The 16 MB FLAC is fetched only by the studio, not the main page. At 16 MB per studio session, 100 GB is roughly **6,000 sessions/month** before the soft limit. The main page also loads the 11 MB `model.glb` once per browser (cached afterwards).
+- The 16 MB FLAC is fetched only by the studio, not the main page. At 16 MB per studio session, 100 GB is roughly **6,000 sessions/month** before the soft limit. The main page loads one presenter model once per browser and caches it afterwards: 17.8 MB for the default `female_model.glb`, or 11.5 MB for `male_model.glb` when selected. Switching downloads the other model on demand.
 - If the studio is embedded in an always-on stream or opened frequently, consider transcoding the BGM to Opus/MP3 and changing the `<audio>` source. Keep the FLAC master if you want lossless.
 - Each snapshot commit adds a small amount to Git history. At 48 commits/day the repository grows slowly; it is not a problem at the current size, but review repository size after a year.
 - GitHub Pages is not a general-purpose high-bandwidth CDN. For a popular public stream, put a CDN in front or host media separately.
@@ -275,7 +275,7 @@ If a deploy looks stale:
 - [ ] Pages source is **Deploy from a branch**, branch `main`, folder **/ (root)**.
 - [ ] `.nojekyll` exists at the repository root.
 - [ ] `index.html` and `studio.html` return `200`.
-- [ ] `assets/app.js`, `assets/studio.js`, `assets/speech-text.js`, `assets/model.glb`, and `assets/on_news_bgm.flac` return `200`.
+- [ ] `assets/app.js`, `assets/studio.js`, `assets/speech-text.js`, `assets/female_model.glb`, `assets/male_model.glb`, and `assets/on_news_bgm.flac` return `200`.
 - [ ] `data/news-<lang>.json` exists for all eight languages.
 - [ ] The BGM response is an audio MIME type, not `application/octet-stream`.
 - [ ] The site works at the project URL (`/<repo>/`), not just at a domain root.
@@ -293,12 +293,12 @@ If a deploy looks stale:
 - [ ] The anchor, story/next cards, and image screen can each be hidden and shown without stopping the broadcast.
 - [ ] `?anchor=0`, `?cards=0`, and `?screen=0` restore the hidden layers on reload.
 - [ ] With `?green=1` and **Image screen** checked, the wall screen stays visible; `?green=1&screen=0` hides it.
-- [ ] The operator panel opens on click or `C`, shows **Quick presets**, **Features**, the optional feature sections, **Broadcast**, **Voice & audio**, **Presenter**, **Story graphics**, **Arrange**, and **Playback**, and each preset (Full studio, Graphics only, Presenter only, Green key, Green + screen) applies the expected layers.
-- [ ] The **Features** group shows all twelve checkboxes; each one writes its URL flag, and disabling it restores the original broadcast without a reload.
+- [ ] The operator panel opens on click or `C` with **Broadcast** (language, shot, scene, green screen) active first, plus **Voice & audio**, **Studio** (quick presets, features, optional feature sections, presenter, story graphics, arrange, playback), and **Override desk**; each preset (Full studio, Graphics only, Presenter only, Green key, Green + screen) applies the expected layers.
+- [ ] The **Features** group shows eleven checkboxes; each one writes its URL flag, and disabling it restores the original broadcast without a reload. The Override desk enables `override=1` by itself when a topic goes on air.
 - [ ] `?stream=1` auto-starts, hides cursor/status, ignores stage clicks, and still opens the panel with `C`.
-- [ ] Manual override pushes a bottom breaking bar, mirrors the headline/source/summary, replaces the ticker, reads the localized cue plus headline/summary in the channel voice, and **Clear** restores the current story; `obreak=1` restores it on reload.
-- [ ] Pause/Play controls override speech, Push again re-reads edited copy, no story advances under the banner, and all eight channels use their matching voice.
+- [ ] **Override desk** is the only override surface: no manual-override fields or toggle remain on the **Studio** tab.
 - [ ] **Override desk** holds multiple topics: each card keeps its text and image/video, **On air** shows the media on the wall screen and reads it, the photo holds for 8 seconds or the video plays once on the enlarged stage after the read, **Full screen + audio** adds the video's sound, Pause/Play freezes/resumes that media, the panel tucks away so the enlarged media and its Close button are reachable, and `Esc`/ **Close** dismisses it.
+- [ ] When the read and enlarged moment end with **Auto advance** on, the override clears and the rundown resumes with the next regular story; closing the stage early resumes immediately; pausing holds the hand-back; with auto advance off the override stays on air.
 - [ ] Desk text survives a reload, uploaded media survives through IndexedDB, `otopic` reopens the active card, the 12-topic limit is enforced, and mobile sees the desk without horizontal overflow.
 - [ ] `?duck=1` lowers the music under speech and restores it on pause/story end; `duckVolume` changes the depth.
 - [ ] Branding updates the name, tagline, accent, logo/fallback, watermark, and photo watermark; invalid colours or image URLs are ignored safely.
@@ -347,7 +347,7 @@ If a deploy looks stale:
 | Workflow runs but commits nothing | All sources failed for every language | Check the Actions log; the previous snapshot remains live |
 | Scheduled workflow stopped | Disabled after 60 days of inactivity, or schedule delayed | Re-enable it in Actions; run manually; check the default branch |
 | Studio has no music | Autoplay blocked, `music=0`, volume at 0, or muted tab | Click **Go live** once; check the music toggle and slider; check the tab/device volume |
-| Music plays but speech is silent | No OS voice for the language, or Linux Chromium lacks speech-dispatcher | Install a system voice; use Firefox; launch Chromium with `--enable-speech-dispatcher` (see `start-browser.sh`); try the offline voice beta |
+| Music plays but speech is silent | The model is still downloading on first play, the `AudioContext` is locked, or a device-voice channel has no OS voice | Wait for the progress line; click once to unlock audio; if the channel is on **Use device voice**, install a system voice or switch back to the studio voice |
 | Studio says “3D anchor unavailable” | jsDelivr blocked or WebGL unavailable | The audio-only broadcast still works; allow `cdn.jsdelivr.net` or self-host Three.js |
 | Publisher images are blank | Publisher blocks hotlinking or the image is gone | The monogram fallback is expected; no deployment fix |
 | Custom domain 404s | DNS not propagated, `CNAME` missing, or HTTPS not ready | Recheck DNS; keep `CNAME`; wait for the certificate |
@@ -417,6 +417,8 @@ curl -sI https://<user>.github.io/<repo>/assets/on_news_bgm.flac
 - There is no server-side code on Pages. The `/api/news` path is expected to 404; the front end falls back to snapshots.
 - On a first visit with no saved language, the main page makes one HTTPS request to `ipwho.is` to map the visitor's region to a channel. The visitor's IP is necessarily visible to that service, as with any external request. Add `?geo=0` to opt out; a saved manual choice skips the lookup entirely.
 - If you put a proxy or CSP in front of Pages, allow `https://ipwho.is` in `connect-src` or the lookup silently falls back to the browser language.
+- The default studio voice makes two external requests. The engine version check goes to `https://data.jsdelivr.com` and the engine/module to `https://cdn.jsdelivr.net`; if either is blocked, the vendored copy in `assets/vendor/ninada/` is used instead, so the voice still works. Model files come from `https://huggingface.co` (and its `*.huggingface.co` / `*.hf.co` CDN hosts) on first play and are cached by the browser. Add these to `connect-src`, and allow `'wasm-unsafe-eval'` in `script-src` plus `worker-src blob:` and `media-src blob:`, or the voice cannot start. The vendored runtime also needs `assets/vendor/ninada/ort/*.wasm` served as `application/wasm`.
+- To avoid third-party requests entirely, keep the vendored engine, self-host the two model files (per language and tier), and point `assets/tts-worker.js` at them. Or set every channel to **Use device voice**.
 - The RSS feeds are fetched by GitHub Actions runners, not by visitors. Preview images are loaded from publisher CDNs with `referrerpolicy="no-referrer"`.
 - `studio.html` is marked `noindex`; the main page is indexable. Add `robots.txt` or a sitemap if you want more control.
 - HTTPS is provided by GitHub Pages. Enable **Enforce HTTPS** after the certificate is issued.
@@ -446,12 +448,13 @@ The build in this repository was verified with Python's static server and Firefo
 - A simulated custom domain with no API (`/api/news` → 404) falls back to snapshots and renders.
 - The studio BGM starts/pauses with the broadcast, the music toggle and `M` work, and speech/music volumes apply independently.
 - Green-screen mode keeps the image screen when **Image screen** is checked; only the set, floor, grid, watermark, and screen glow are removed. `?green=1&screen=0` hides the screen.
-- The operator panel is grouped into Quick presets, Features, and the optional feature sections, followed by Broadcast, Voice & audio, Presenter, Story graphics, Arrange, and Playback, with a fixed header, close button, and scroll body; the five presets and Reset layout produce the expected layers and URL state.
-- All twelve optional features have an operator-panel enable/disable checkbox and a URL flag: `stream`, `override`, `duck`, `brand`, `rundown`, `templates`, `photo`, `qr`, `sponsor`, `offline`, `substyle`, and `looks`. They default to off, so existing studio links keep the original broadcast; a 33-check Firefox suite covered toggles, URL state, override push/clear, branding, templates/subtitles, QR/sponsor/offline previews, rundown reordering, photo mode, look presets, round-trip restore, mobile layout, and zero runtime errors.
+- The operator panel is grouped into **Broadcast**, **Voice & audio**, **Studio**, and **Override desk** tabs, with a fixed header, close button, and scroll body; **Broadcast** opens first, the first three tabs hold the presets, features, optional feature sections, language, voice, presenter, story graphics, arrange, and playback, and the five presets and Reset layout produce the expected layers and URL state.
+- The override desk now owns the whole override flow: the legacy quick-banner fields and toggle were removed, a topic read plus its enlarged moment hands back to the next regular story when Auto advance is on, an early stage close returns immediately, and pausing or turning Auto advance off keeps the override on air. Verified in headless Firefox with the photo, video, and no-media paths, plus a 500px phone layout.
+- All eleven checkbox-driven optional features have an operator-panel enable/disable checkbox and a URL flag: `stream`, `duck`, `brand`, `rundown`, `templates`, `photo`, `qr`, `sponsor`, `offline`, `substyle`, and `looks`. The Override desk enables its `override` flag itself when a card goes on air. They default to off, so existing studio links keep the original broadcast; a 33-check Firefox suite covered toggles, URL state, override push/clear, branding, templates/subtitles, QR/sponsor/offline previews, rundown reordering, photo mode, look presets, round-trip restore, mobile layout, and zero runtime errors.
 - Music ducking was measured with real speech: the BGM sat at `0.30`, dropped to `0.054` while speaking (`0.30 × 0.18`), returned to `0.30` on pause, and dropped again on resume. Turning the feature off left the music at `0.30` during speech, and toggling it at runtime changed the level immediately.
 - The sponsor bumper inserted itself through the normal story-advance path: with `sponsorEvery=1` it appeared between stories, and with `sponsorEvery=3` the first two transitions stayed clean. Pausing during a bumper kept the next story waiting until Play.
 - With `offline=1`, a simulated feed failure showed the configured card and a successful reload cleared it; with `offline=0` no card appeared.
-- The manual override showed its bottom breaking bar with the configured headline, source, summary, and ticker, cleared back to the current story, and restored from `obreak=1` on reload.
+- Before C35, the legacy manual override showed its bottom breaking bar with the configured headline, source, summary, and ticker, cleared back to the current story, and restored from `obreak=1` on reload. C35 removed that banner and its fields; the Override desk is now the only override surface (see the C35 entries above).
 - Override TTS was verified in all eight channels (`ta`, `en`, `hi`, `te`, `ml`, `kn`, `bn`, `mr`): each read the localized breaking cue plus the headline and summary through an utterance tagged with the matching `*-IN` language, while the banner stayed on air and the story index did not advance. A 57-check Firefox suite covered the language matrix, push mid-broadcast, re-read on a second push, clear restoring normal speech, pause/resume restarting the override chunk, disabling the feature, `stream=1` + `obreak=1` auto-read, all-features smoke state, desktop/mobile layout, and zero runtime errors.
 - The **Override desk** was verified in a 44-check Firefox suite: tab/add/reorder/remove, per-topic fields, wall-screen image and video during the read, the enlarged photo holding 8 seconds and closing, the enlarged video playing once (muted by default), the audio checkbox routing sound, Pause/Play freezing and resuming the photo hold, media-only topics, no duplicate replay, `otopic` restore, the legacy quick override remaining media-free, the 12-topic limit, and a 500px phone layout with no overflow.
 - A 14-check lifecycle regression suite re-confirmed legacy override speech, pause/resume, clear-to-story, normal story advance, `stream=1` + `obreak=1` auto-read, the disabled audio checkbox without a video, and wall-media priority when a topic has both an image and a video.

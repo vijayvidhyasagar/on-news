@@ -1,18 +1,25 @@
 <!doctype html>
-<html lang="en" data-lang="en">
+<html lang="en" data-lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4efe4">
+  <meta name="theme-color" content="#05080f">
   <meta name="description" id="pageDescription" content="ON (Open News Network) is a multilingual news reader that turns live RSS headlines into a listenable daily briefing.">
   <title>ON — Open News Network</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="assets/s-class.css">
 </head>
 <body>
   <a class="skip-link" href="#stories" data-i18n="skip">Skip to stories</a>
 
   <div class="page-grain" aria-hidden="true"></div>
+
+  <div class="signal-spine" aria-hidden="true">
+    <span class="spine-label">ON · SIGNAL</span>
+    <span class="spine-track"><span class="spine-fill" id="spineFill"></span></span>
+    <span class="spine-bars"><i></i><i></i><i></i><i></i></span>
+  </div>
 
   <header class="site-header">
     <div class="header-inner">
@@ -294,17 +301,17 @@
         <button type="button" class="tool-btn tool-btn-icon" id="stopBtn" data-i18n-aria="stopReading" aria-label="Stop reading" disabled>
           <svg class="icon" aria-hidden="true"><use href="#i-stop"></use></svg>
         </button>
-        <button type="button" class="tool-btn tool-btn-icon" id="settingsBtn" data-i18n-aria="voiceSettings" aria-label="Voice settings" aria-expanded="false">
+        <button type="button" class="tool-btn tool-btn-icon" id="settingsBtn" data-i18n-aria="voiceSettings" aria-label="Voice settings" aria-expanded="false" aria-controls="playerSettings">
           <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
         </button>
       </div>
     </div>
 
-    <div class="player-settings" id="playerSettings" hidden>
+    <div class="player-settings" id="playerSettings" role="dialog" aria-labelledby="settingsHeading" hidden>
       <div class="settings-head">
         <div>
           <p class="eyebrow eyebrow-tight" data-i18n="readerSettings">Reader settings</p>
-          <h3 data-i18n="voiceAndPace">Voice &amp; pace</h3>
+          <h3 id="settingsHeading" data-i18n="voiceAndPace">Voice &amp; pace</h3>
         </div>
         <button type="button" class="icon-btn" id="closeSettingsBtn" data-i18n-aria="closeSettings" aria-label="Close settings">
           <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
@@ -314,6 +321,13 @@
         <label class="field">
           <span class="field-label" data-i18n="voice">Voice</span>
           <select id="voiceSelect"></select>
+        </label>
+        <label class="field">
+          <span class="field-label" data-i18n="anchorModel">3D anchor</span>
+          <select id="anchorModelSelect">
+            <option value="female" data-i18n="voiceFemale">Female</option>
+            <option value="male" data-i18n="voiceMale">Male</option>
+          </select>
         </label>
         <label class="field">
           <span class="field-label"><span data-i18n="speed">Speed</span> <output id="speedValue">1×</output></span>

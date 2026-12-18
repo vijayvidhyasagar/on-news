@@ -17,10 +17,10 @@ ON (Open News Network) is a multilingual, listen-first news site. It pulls live 
 - **Listen-first player** with play/pause, stop, next/previous story, speed, voice choice, and auto-advance. The phone layout keeps timing, speed, stop, and voice settings visible in a two-row dock.
 - **Publisher photos** on the lead story, news cards, and the studio wall screen, with a source-monogram fallback when an image is missing or blocked.
 - **3D news anchor** on the start page: a rigged avatar that reads each story with lip sync and hand gestures, and falls back to the animated orb when WebGL or the model is unavailable.
-- **Optional offline neural voice** (beta) that runs entirely in the browser, for devices with no usable system voice.
-- **A lightweight Python server** for RSS fetching, parsing, caching, and static-file serving. No build step and no package install; the optional 3D anchor and offline voice load their modules from a CDN and degrade gracefully when it is unavailable.
+- **A built-in neural studio voice** (Ninada) that runs entirely in the browser and is the default reader, so playback no longer depends on installed system voices.
+- **A lightweight Python server** for RSS fetching, parsing, caching, and static-file serving. No build step and no package install; the optional 3D anchor loads its modules from a CDN, and the studio voice uses a vendored engine with a CDN update path. Both degrade gracefully when a CDN is unavailable.
 - **Offline fallback briefings** in `data/` so the UI can still be previewed without the live server.
-- **Editorial front-end** with a top story, queue panel, source filters, source health, and dark/light themes.
+- **Editorial front-end** with a top story, queue panel, source filters, source health, and dark/light themes. The reader now wears **The Signal Room**, an S-class broadcast-observatory skin loaded from `assets/s-class.css` on top of the base styles: a 60-30-10 palette (Void Navy + Volt Lime in dark, Bone Paper + Vermilion in light), dark glass console panels for the on-air portal, queue, closing card, and player dock, a fixed scroll-progress signal spine on wide screens, a bento news mosaic, and a default dark theme that can be switched to light from the header.
 
 ## Run it locally
 
@@ -169,15 +169,32 @@ Simple server and cache status endpoint.
 
 ## How TTS works
 
-The browser-side reader uses `speechSynthesis` and `SpeechSynthesisUtterance`. Each language channel requests its own locale voice (`ta-IN`, `en-IN`, `hi-IN`, `te-IN`, `ml-IN`, `kn-IN`, `bn-IN`, `mr-IN`). The UI lets users choose an available device voice per language and adjust playback speed.
+The reader and the studio share one speech stack. By default they use **Ninada**, a 24 kHz neural voice that runs inside the browser, so playback no longer depends on the device's installed voices. The browser's `speechSynthesis` remains as an explicit per-channel fallback under **Voice & pace → Use device voice**.
 
-Each story is spoken in sentence-sized chunks chosen by `assets/speech-text.js` (shared by the reader and the studio). Dotted initials and abbreviations (`T.V.K`, `U.S.`, `Dr.`, `p.m.`, `தி.மு.க.`) stay inside one sentence, Indic dandas (`।`, `॥`) are recognised, and a very long sentence is split only at a clause or word boundary. The per-language cap targets about 12 seconds of speech, comfortably under the roughly 15-second limit after which Chromium can silence network voices, and it also makes the progress bar track speech more accurately. If a chosen voice fails, ON retries that chunk once with the browser's default voice.
+### Default: the ON studio voice (Ninada)
 
-Indic voices often sound rushed at 1.0×, so the studio uses a slower per-language baseline: Tamil `0.9`, Malayalam `0.88`, Hindi `0.92`, and Telugu/Kannada/Bengali/Marathi `0.9`. English stays at `1.0`. The studio's speed control multiplies that baseline. Studio chunks are also shorter for Indic languages (about 105–120 characters instead of 150). A full pause is kept between sentences; when a long sentence has to be split for engine reliability, the next piece follows almost immediately so the sentence still sounds continuous.
+Ninada is a VITS + HiFi-GAN / iSTFTNet text-to-speech engine compiled to ONNX and executed with ONNX Runtime Web (WebAssembly). ON vendors the engine and the runtime under `assets/vendor/ninada/`, so the studio voice never depends on a CDN being reachable.
 
-Voice availability depends on the operating system and browser. If no voice is installed for the active language, ON shows a warning instead of pretending that the language is supported.
+- **Where it runs:** synthesis happens in a module worker (`assets/tts-worker.js`) and streams 24 kHz PCM back to `assets/neural-tts.js`, which schedules it through one `AudioContext`. The page's animation and ticker stay responsive because the ONNX session never runs on the main thread.
+- **Engine updates:** on boot the worker asks jsDelivr for the latest published `ninada` version and imports that build when it is reachable. If the request fails or the CDN is blocked, it uses the vendored copy in `assets/vendor/ninada/ninada.mjs`. Either way the model files stay the same.
+- **Language coverage:** `en`, `ta`, `hi`, `te`, `ml`, `kn`, `bn`, `mr` — all eight channels, including Telugu, Malayalam and Marathi, which browser voices often miss.
+- **Voices:** a female studio voice is the default; a male voice is one selection away in **Voice & pace**. The choice is saved per reader.
+- **Downloads:** one model per language and device tier, fetched from `https://huggingface.co/gnumanth/ninada` on the first play in that language and then cached in CacheStorage (`on-ninada-models-v1`). The player shows exact progress (`Preparing voice… 12.4 / 22.7 MB`) so a cold start never looks frozen.
+- **Tiers:** desktop-class devices get the studio model (`onnx/`, about 28 MB); phones, tablets and low-memory CPUs get the mobile model (`onnx_mobile/`, about 22 MB). The tier is chosen from the user agent, `navigator.deviceMemory` and `navigator.hardwareConcurrency`, and can be forced with `?voiceTier=studio` or `?voiceTier=mobile`.
+- **Speed:** WASM inference is single-threaded here because static hosts do not send COOP/COEP headers. Expect roughly 2–3× real time on a low-end two-core laptop with the mobile model, and slower with the studio model. Because audio streams clause by clause, playback starts after the first chunk instead of waiting for the whole story. The `rate` control is honoured by the model.
+- **Autoplay:** an `AudioContext` needs a user gesture, so auto-start is only attempted when the device voice is selected. With the studio voice the first Play is the gesture that unlocks audio; if a page auto-starts and the context is blocked, the next click resumes the interrupted sentence.
 
-### Voice support by platform
+If the neural model cannot load, ON first falls back to Ninada's dependency-free Klatt synthesizer (robotic, but still local), and only then to the device voice. If the engine itself cannot run, the channel uses the device voice and says so in the player.
+
+Each story is still split into sentence-sized chunks by `assets/speech-text.js` (shared by the reader and the studio). Dotted initials and abbreviations (`T.V.K`, `U.S.`, `Dr.`, `p.m.`, `தி.மு.க.`) stay inside one sentence, Indic dandas (`।`, `॥`) are recognised, and a very long sentence is split only at a clause or word boundary. The reader maps Ninada's streamed clauses back onto those chunks so the progress bar and the 3D anchor stay in sync. The studio speaks one sentence at a time to keep its familiar inter-sentence cadence.
+
+### Device voice fallback
+
+Choosing **Use device voice** in the player settings, picking a device voice in the studio, or adding `?engine=system` to a studio link switches that channel back to `speechSynthesis` for the visit. The UI lets users choose an available device voice per language and adjust playback speed. Each language channel requests its own locale voice (`ta-IN`, `en-IN`, `hi-IN`, `te-IN`, `ml-IN`, `kn-IN`, `bn-IN`, `mr-IN`).
+
+If a chosen device voice fails, ON retries that chunk once with the browser's default voice. Indic device voices often sound rushed at 1.0×, so the studio keeps a slower per-language baseline: Tamil `0.9`, Malayalam `0.88`, Hindi `0.92`, and Telugu/Kannada/Bengali/Marathi `0.9`. English stays at `1.0`. That only applies to `speechSynthesis`; Ninada follows the requested rate directly.
+
+### Device voice support by platform
 
 | Platform | Works with no setup? | Typical quality |
 |---|---|---|
@@ -187,39 +204,17 @@ Voice availability depends on the operating system and browser. If no voice is i
 | Linux (Firefox) | Yes — speech-dispatcher | Depends on installed engines |
 | Linux (Chrome, Brave, Edge) | Needs `--enable-speech-dispatcher` | Depends on installed engines |
 
-`speechSynthesis` is the right default for a static site: it is free, has zero download, follows the visitor's own language packs, and works on every major platform. The one real gap is Chromium on Linux, where the browser does not connect to the system speech service unless a flag is set. No website can bypass that — it is a browser sandbox decision, not something the page can change.
+On Linux, Chromium-based browsers do not connect to speech-dispatcher unless they are started with a flag. The studio voice sidesteps that entirely: it needs no system voice and no flag, only WebAssembly and about 22 MB of one-time download per language.
 
-If guaranteed voice quality on every device matters more than zero cost, the two realistic upgrades are:
+> **Licensing:** the Ninada engine and runtime are **MIT**. The model weights are **CC-BY-4.0**, attributing **AI4Bharat Rasa** (Indic languages) and **IIT Madras SPRING Lab IndicTTS** (Indian English). The models are downloaded from Hugging Face at runtime and are not bundled with this repository; keep the attribution if you redistribute them or run ON commercially.
 
-- **A serverless TTS proxy.** A tiny Cloudflare Worker (or similar) holds an API key for Azure Speech, Google Cloud TTS, or ElevenLabs and returns audio for the current story. This gives natural neural Tamil and 100+ languages on every browser, including Linux Chromium. It is no longer fully static, but it stays serverless and the key never reaches the browser. Cost is per character; Azure and Google both have free monthly tiers.
-- **Pre-generated audio.** A GitHub Action renders each snapshot to MP3 with a neural voice and commits it next to the JSON. Playback is then an `<audio>` tag, so it works everywhere with no runtime cost — but every story needs synthesis time and storage, and new headlines lag behind the snapshot.
-
-Bundling a robotic voice engine in WebAssembly (for example espeak-ng) does remove the Linux flag requirement, but its output sounds mechanical. That is why ON does not ship one. Instead it offers an optional neural voice, described next.
-
-### Optional offline neural voice (beta)
-
-Devices with no usable system voice can download a neural voice that runs entirely in the browser. It is opt-in, never the default, and configured per language in the player settings under **Voice & pace**.
-
-- **Engines:** MMS VITS checkpoints exported to ONNX and executed by [Transformers.js](https://github.com/huggingface/transformers.js) (loaded from jsDelivr).
-- **Download size:** about 38 MB per language (quantised `q8`), fetched on demand and cached by the browser.
-- **Availability:** `en`, `ta`, `hi`, `bn`, `kn`. Telugu, Malayalam and Marathi currently have no compatible Transformers.js build, so those channels show “not available yet”.
-- **Performance:** inference is WASM. On GitHub Pages there are no COOP/COEP headers, so it runs single-threaded and can be several times slower than real time on low-end CPUs. Reading is chunked, so playback starts after the first chunk rather than the whole story; the player shows “Preparing audio…” while each chunk is synthesised.
-
-| Language | Model |
-|---|---|
-| English | `Xenova/mms-tts-eng` |
-| Tamil | `payam1394/traxlate-mms-tts-tam` |
-| Hindi | `Xenova/mms-tts-hin` |
-| Bengali | `payam1394/traxlate-mms-tts-ben` |
-| Kannada | `onnx-community/mms-tts-kan-ONNX` |
-
-> **Licensing:** the MMS checkpoints are released under **CC-BY-NC 4.0** (non-commercial). They are downloaded from Hugging Face at runtime and are not bundled with this repository. If you plan to run ON commercially, use the system voice, a licensed cloud TTS, or a commercially licensed model instead.
-
-Because the offline voice loads a CDN module and remote model files, the local `server.py` relaxes its Content-Security-Policy for pages (`script-src` allows `'wasm-unsafe-eval'` and `cdn.jsdelivr.net`; `connect-src` allows Hugging Face hosts and `blob:`; `media-src` allows `blob:`). The `blob:` entry is also required by the 3D anchor, because `GLTFLoader` reads the model's embedded textures through blob URLs. GitHub Pages sets no CSP, so this only matters for local development or if you add your own headers.
+Because the studio voice loads a worker, a CDN module, and remote model files, the local `server.py` sets a Content-Security-Policy that allows `'wasm-unsafe-eval'`, `cdn.jsdelivr.net`, `data.jsdelivr.com`, Hugging Face hosts, `blob:` workers, and `blob:` media. The `blob:` media entry is also required by the 3D anchor, because `GLTFLoader` reads the model's embedded textures through blob URLs. GitHub Pages sets no CSP, so this only matters for local development or if you add your own headers.
 
 ## 3D news anchor
 
-The start page shows a 3D presenter built from `assets/model.glb`. It reads along with the briefing: the mouth follows the spoken text, the hands gesture while a story is being read, and the head, eyes and chest keep small idle movements so the presenter never looks frozen.
+The start page shows a 3D presenter built from `assets/female_model.glb` by default, with `assets/male_model.glb` available as an optional male presenter. It reads along with the briefing: the mouth follows the spoken text, the hands gesture while a story is being read, and the head, eyes and chest keep small idle movements so the presenter never looks frozen.
+
+The presenter is selectable. Open **Settings → 3D anchor** on the start page (saved per reader as `anchorModel` in `on.player.preferences.v1`), or choose **Presenter → Anchor model** in the studio (persisted as `anchorModel=male` when non-default). Female is the default. Switching while the presenter is speaking keeps the current animation running while the other GLB loads, then swaps the avatar without resetting speech, gesture, or placement. If the male GLB cannot be loaded, the reader and studio fall back to the default female presenter and revert the saved/URL/control selection (the reader also shows a localized notice); a failed runtime swap keeps the current presenter and reverts the selection.
 
 The model is a rigged Ready Player Me-style avatar with ARKit blendshapes but **no baked animation clips**, so everything is generated in the browser:
 
@@ -258,6 +253,8 @@ locomotion entries. The module's public API is:
 
 ```js
 anchor.playAction('sporty');
+anchor.setModel('male');      // 'female' (default) | 'male'
+anchor.getModel();
 anchor.setShot('wide');        // close | medium | wide
 anchor.setStudioMode(true);
 anchor.setAutoActions(true);
@@ -268,13 +265,13 @@ anchor.getAction();
 
 ### Loading and autoplay
 
-The anchor module is imported lazily, so the page still paints and reads the news if the CDN is unreachable. `three.js` and `GLTFLoader` are loaded as ES modules from `cdn.jsdelivr.net` (pinned to `0.170.0`); the model itself is served from the repository. If the CDN, WebGL or the model fails, the stage keeps the animated orb and the site behaves normally.
+The anchor module is imported lazily, so the page still paints and reads the news if the CDN is unreachable. `three.js` and `GLTFLoader` are loaded as ES modules from `cdn.jsdelivr.net` (pinned to `0.170.0`); the model itself is served from the repository. A fresh load fetches only the selected model (`female_model.glb` by default); switching fetches the other GLB on demand. A saved/URL `male` selection falls back to `female_model.glb` when the male file is unavailable. If the CDN, WebGL or both models fail, the stage keeps the animated orb and the site behaves normally.
 
-Browsers do not allow `speechSynthesis` to start without a user gesture. ON therefore attempts one autostart per tab session, waits 6.5 seconds for speech to begin, and then returns to a clean stopped state with a **Tap to hear the anchor** chip. Tapping the chip retries playback with the gesture the browser requires. The same chip appears if a voice fails mid-briefing. Visitors who prefer reduced motion still get gestures, at half amplitude.
+Browsers do not allow `speechSynthesis` or an `AudioContext` to start without a user gesture. ON therefore attempts one autostart per tab session only when the device voice is selected, waits 6.5 seconds for speech to begin, and then returns to a clean stopped state with a **Tap to hear the anchor** chip. With the default studio voice the first Play is the gesture that unlocks audio. Tapping the chip retries playback with the gesture the browser requires. The same chip appears if a voice fails mid-briefing. Visitors who prefer reduced motion still get gestures, at half amplitude.
 
 For development, add `?anchorDebug=1` to the URL to expose `window.__onAnchor` with `snapshot()`, `hold(name)` and `release()` helpers. `snapshot()` also reports the current action, camera shot, root X position, leg directions and the on-screen positions of the hands and feet. It is inert without the query parameter.
 
-> **Model rights:** `assets/model.glb` is not covered by the code licence. Make sure you have the right to redistribute the avatar and its textures before publishing the site.
+> **Model rights:** `assets/female_model.glb` and `assets/male_model.glb` are not covered by the code licence. Make sure you have the right to redistribute the avatars and their textures before publishing the site.
 
 ## Live studio page
 
@@ -363,17 +360,21 @@ https://<user>.github.io/<repo>/studio.html?lang=ta&shot=wide&autoplay=1&control
 ```
 
 Click the studio (or press `C`) for the operator panel. It opens as a scrollable
-sheet with a fixed header and close button, grouped into **Quick presets**,
-**Features**, **Broadcast**, **Voice & audio**, **Presenter**, **Story
-graphics**, **Arrange**, **Playback**, and the optional feature sections. The
-presets are one-click composites — **Full studio**, **Graphics only**,
-**Presenter only**, **Green key**, and **Green + screen** — plus
-**Reset layout** for the framing and card defaults. The sections hold language,
-shot, scene, voice, speech pace, speech and music volume sliders, **Test voice**,
-model size/alignment/height, story-card size/alignment/height, one-click
-actions, auto-actions, green screen, anchor/subtitle visibility, story-card and
-next-card visibility, image-screen visibility, auto-advance, wall-screen photos,
-background music, pause, and next story.
+sheet with a fixed header, close button, and four tabs so the common choices are
+easy to find:
+
+- **Broadcast** — channel language, shot, scene, and green screen.
+- **Voice & audio** — studio or device voice, speech pace, speech and music
+  volume, **Test voice**, and background music.
+- **Studio** — quick presets, optional features, story rundown, branding,
+  lower-third and subtitle styling, QR/social card, sponsor slot, offline card,
+  look presets, presenter and story-card sizing, Arrange, and Playback.
+- **Override desk** — the multi-topic breaking desk.
+
+The **Broadcast** tab opens first. The presets on the **Studio** tab are
+one-click composites — **Full studio**, **Graphics only**, **Presenter only**,
+**Green key**, and **Green + screen** — plus **Reset layout** for the framing and
+card defaults.
 
 **Arrange on stage** opens a direct-manipulation editor for eight broadcast
 targets: presenter, story card, image screen, next card, subtitles, ticker, top
@@ -396,18 +397,20 @@ preset defaults. All eight position/scale values are written to the URL
 
 ### Optional studio features
 
-The **Features** group at the top of the operator panel has one enable/disable
-checkbox per optional capability. Every flag is URL-backed and off by default,
-so an existing studio link keeps the original broadcast. Disabling a feature
-stops its behaviour immediately, clears its temporary on-air state (sponsor,
-override, previews), and removes its settings from the URL. A look preset
-leaves the scene/template it applied in place as normal manual choices when
-the feature is switched off.
+The **Features** group on the **Studio** tab has one enable/disable checkbox per
+optional capability. Every flag is URL-backed and off by default, so an
+existing studio link keeps the original broadcast. Disabling a feature stops
+its behaviour immediately, clears its temporary on-air state (sponsor,
+previews), and removes its settings from the URL. A look preset leaves the
+scene/template it applied in place as normal manual choices when the feature
+is switched off.
+
+The **Override desk** is not in that group: it has its own tab and enables the
+`override=1` runtime flag automatically the first time a topic goes on air.
 
 | Feature | URL flag | What it adds |
 | --- | --- | --- |
 | Stream mode | `stream=1` | Starts without the curtain, ignores stray stage clicks, hides the cursor and operator status, and keeps `C` as the panel shortcut |
-| Manual override | `override=1` | Bottom breaking banner with a multi-topic **Override desk**: headline/source/summary/ticker per topic, optional image or video, spoken copy in the channel voice, and one enlarged media moment after each read |
 | Music ducking | `duck=1` | Lowers the BGM to `musicVolume × duckVolume` during speech, then restores it on pause, story end, or interrupt |
 | Branding | `brand=1` | Brand name and tagline, accent colour, optional logo image, photo watermark, and watermark text |
 | Rundown & timing | `rundown=1` | Live story list with move/pin/remove controls, per-story hold, a global hold, and a ticker-speed slider |
@@ -424,8 +427,7 @@ while the feature is enabled and the value differs from its default:
 
 | Parameter | Default | Used by |
 | --- | --- | --- |
-| `ohead`, `osource`, `osummary`, `oticker` | empty (story values fill the gap) | Manual override quick banner |
-| `obreak` | off | Manual override on-air state |
+| `obreak` | off | Override-desk on-air state |
 | `otopic` | empty (first desk topic) | Active Override-desk topic restored on air |
 | `duckVolume` | `0.18` | Music ducking multiplier (`musicVolume × duckVolume`) |
 | `brandName`, `brandTag`, `accent`, `logo`, `watermarkText` | ON defaults | Branding |
@@ -445,33 +447,29 @@ overwrite the operator's on-air choice. The breaking banner and sponsor bumper
 temporarily hide the lower third and subtitles so the graphic reads as one
 clean card, and the photo watermark sits below the clock rather than over it.
 
-The manual override is spoken as well as shown: **Push override** reads the
-localized breaking cue, the headline, and the summary with the channel's voice,
-pace, and speech volume. **Push override** again re-reads edited copy. Pause and
-Play affect the override like a normal story, and no story advances underneath
-it; **Clear** restores and re-speaks the interrupted story, or stages it from
-the top for Play when the broadcast was paused. Operator copy should be written
-in the selected channel's language so the matching voice pronounces it
-naturally. The banner flag is localized too.
-
-The operator panel splits into **Studio** and **Override desk** tabs. The desk
-holds up to twelve complete override topics, each with its own headline,
-source, summary, ticker, and optional image or video. **On air** puts one topic
-on the banner, shows its media on the wall/image screen, and reads it with the
-same chunker, voice, pace, speech volume, watchdog, and music ducking as a
-normal story. The same card can be re-read after an edit, and **Previous** /
-**Next** step through the desk without touching the rundown.
+The **Override desk** is the only override surface. It holds up to twelve
+complete topics, each with its own headline, source, summary, ticker, and
+optional image or video. **On air** puts one topic on the banner, shows its
+media on the wall/image screen, and reads it with the same chunker, voice, pace,
+speech volume, watchdog, and music ducking as a normal story. The same card can
+be re-read after an edit, and **Previous** / **Next** step through the desk.
+Operator copy should be written in the selected channel's language so the
+matching voice pronounces it naturally; the banner flag is localized too.
 
 When the read for a topic ends, its media gets one enlarged moment on the
 full-screen stage: a photo holds for 8 seconds, while a video plays once and
-closes when it finishes. The per-topic **Full screen + audio** checkbox adds
-the video's own soundtrack to that moment; without it the enlarged video is
-muted. Media is visible on the wall screen during the read as well. Opening the
-stage tucks the operator panel away so the media fills the screen; the stage
-auto-hides its bar after a few seconds and closes with `Esc` or **Close**. A
-topic with media but no headline/summary skips the read and goes straight to
-the enlarged moment. Pause/Play freezes and resumes the photo timer or the
-video.
+closes when it finishes. Then, if **Auto advance** is on, the override clears and
+the rundown resumes with the next regular story. Closing the enlarged stage early
+resumes the rundown straight away. Pause holds the hand-back too, so the override
+stays on air until you press Play and the read/media moment ends; with auto
+advance off the override stays on air until **Clear override**. The per-topic
+**Full screen + audio** checkbox adds the video's own soundtrack to that moment;
+without it the enlarged video is muted. Media is visible on the wall screen
+during the read as well. Opening the stage tucks the operator panel away so the
+media fills the screen; the stage auto-hides its bar after a few seconds and
+closes with `Esc` or **Close**. A topic with media but no headline/summary skips
+the read and goes straight to the enlarged moment. Pause/Play freezes and
+resumes the photo timer or the video.
 
 Uploaded files stay in this browser: topic text is saved in `localStorage` and
 the blobs in IndexedDB, so a reload keeps the desk. `otopic` carries only the
@@ -540,11 +538,11 @@ operator panel becomes a full-screen, scrollable sheet and the wall screen and
 next card stay available at a smaller size, so every desktop control remains
 reachable.
 
-Pause is a hard stop, not a browser-level suspend. Some speech engines keep
-talking after `speechSynthesis.pause()` or refuse to resume, so both the studio
-and the main reader cancel the current utterance and re-speak that chunk from
-its beginning when you press Play. The offline neural voice still uses native
-audio pause because it is reliable.
+Pause is a hard stop, not a browser-level suspend. Both engines cancel the
+current audio and re-speak that sentence from its beginning when you press
+Play: Ninada stops its worker stream and keeps the model warm, and device
+speech avoids the unreliability of `speechSynthesis.pause()`. The saved model
+cache means a pause/resume never re-downloads.
 
 If no voice is installed for a language, the studio keeps running as a silent
 visual bulletin (headlines, progress and actions still work) instead of
@@ -553,10 +551,11 @@ audio capture, RTMP and troubleshooting.
 
 ## Next improvements for the model
 
-The current model is a rigged humanoid with ARKit blendshapes and a full finger
+The current models are rigged humanoids with ARKit blendshapes and a full finger
 and leg skeleton. The following would make the biggest difference:
 
-1. **Ship a smaller model.** `model.glb` is 11.5 MB. Apply Draco or meshopt
+1. **Ship a smaller model.** `female_model.glb` is 17.8 MB (the default) and
+   `male_model.glb` is 11.5 MB. Apply Draco or meshopt
    geometry compression and resize textures to 1024–2048 px (KTX2/WebP where
    supported). A 3–5 MB model loads much faster on mobile and cloud VMs.
 2. **Bake a short idle and walk cycle.** Procedural legs cannot avoid a little
@@ -576,10 +575,12 @@ and leg skeleton. The following would make the biggest difference:
 7. **Build a virtual set.** A simple desk, backdrop and studio light rig (or a
    pre-rendered background plate with the anchor keyed over it) reads more like
    a news channel than a floating presenter.
-8. **Cloud or neural voice.** For a permanent YouTube channel, render stories
-   with a neural Indic TTS and play the audio in the page. Browser
-   `speechSynthesis` is the right default for visitors, but espeak-ng on a
-   headless Linux server is not broadcast quality.
+8. **Cloud voice.** The on-device studio voice is now the default and needs no
+   server, but a cloud TTS can still sound more expressive on a headless
+   streaming host. For a permanent YouTube channel, render stories with a
+   licensed neural Indic voice ahead of time and play the audio in the page.
+   The browser `speechSynthesis` path remains available as the device-voice
+   fallback.
 
 ## Static deployment (GitHub Pages)
 
@@ -648,9 +649,9 @@ On a recognised static host, static mode never calls `/api/news`; both refreshes
 
 A custom domain hides the `*.github.io` hostname, so the page first tries `/api/news`, gets a 404 on GitHub Pages, and then falls back to the snapshots automatically. For a zero-request fallback, use `?static=1` in links or set `data-mode="static"` on the `<html>` element.
 
-## Voice engine troubleshooting (Linux)
+## Device voice troubleshooting (Linux)
 
-On Linux the speech chain is `speechSynthesis → speech-dispatcher → espeak-ng`. Chromium-based browsers do **not** connect to speech-dispatcher unless they are started with a flag, which is why they often report zero voices.
+The default studio voice does not use system voices, so this section only applies when a channel is set to **Use device voice**. On Linux the device speech chain is `speechSynthesis → speech-dispatcher → espeak-ng`. Chromium-based browsers do **not** connect to speech-dispatcher unless they are started with a flag, which is why they often report zero voices.
 
 Check the system engine first:
 
@@ -678,7 +679,7 @@ If `spd-say` fails too, install the engine:
 sudo apt install speech-dispatcher speech-dispatcher-espeak-ng espeak-ng
 ```
 
-espeak-ng ships a broad set of language voices, including Tamil and English, so most channels can be tested offline with it. They sound robotic but reliable; for more natural speech, use Chrome/Edge network voices where available, or the optional neural voice described above.
+espeak-ng ships a broad set of language voices, including Tamil and English, so most channels can be tested offline with it. They sound robotic but reliable; for more natural speech, use Chrome/Edge network voices where available, or switch back to the default studio voice described above.
 
 If Tamil sounds rushed or clipped, open the studio panel and check two things: the **Voice** picker should show a neural/natural Google or Microsoft voice before the espeak variants, and **Speech pace** should stay at **Normal · 1.0×** (the Tamil baseline then produces an effective rate of 0.9×). Choose a slower pace if the anchor still clips long words. The studio already penalises speech-dispatcher `Tamil+Name` variants, but you can still pick the plain `Tamil` voice manually. On Linux, `espeak-ng` is intelligible rather than natural; a cloud or pre-rendered neural voice is the only way to get broadcast-quality Tamil from that engine.
 
@@ -691,11 +692,15 @@ If Tamil sounds rushed or clipped, open the studio panel and check two things: t
 ├── assets/app.js       Front-end news + TTS reader
 ├── assets/studio.js    Studio controller (scenes, wall screen, lower-thirds, layer visibility, TTS, actions)
 ├── assets/anchor.js    3D anchor: lip sync, gestures, actions, locomotion
-├── assets/model.glb    Rigged anchor model (ARKit blendshapes)
+├── assets/female_model.glb  Default rigged anchor model (ARKit blendshapes)
+├── assets/male_model.glb    Optional male anchor model (ARKit blendshapes)
 ├── assets/languages.js Language registry + UI translations
 ├── assets/speech-text.js Sentence/abbreviation-aware speech chunking
-├── assets/offline-tts.js  Optional neural voice (Transformers.js)
+├── assets/neural-tts.js   Studio-voice bridge: worker, AudioContext scheduling, progress
+├── assets/tts-worker.js   Worker: Ninada loader (CDN + vendored), model cache, PCM streaming
+├── assets/vendor/ninada/  Vendored Ninada 5.1.2 engine + ONNX Runtime WASM (MIT)
 ├── assets/styles.css   Design system and layout
+├── assets/s-class.css  "The Signal Room" S-class reader redesign (loaded after styles.css)
 ├── assets/studio.css   Broadcast overlay styles
 ├── assets/on_news_bgm.flac  Looping studio background music
 ├── assets/favicon.svg  Site icon
@@ -715,12 +720,13 @@ If Tamil sounds rushed or clipped, open the studio panel and check two things: t
 
 ### Adding a language
 
-Three files cooperate:
-
 1. `assets/languages.js` — add an `ON_LANGUAGES` entry, add the code to `ON_LANGUAGE_ORDER`, and add a full `I18N` block (copy `en` and translate; missing keys fall back to English).
 2. `feeds.json` — add the same code with its RSS sources.
-3. Nothing else: `server.py`, `build_snapshot.py`, the snapshot workflow, the language menu, and the voice picker are all registry-driven. Run `python3 tools/build_snapshot.py` to publish the new channel.
+3. The studio voice needs a Ninada model for that language. Ninada publishes 12 languages (`sa`, `en`, `hi`, `kn`, `mr`, `bn`, `ta`, `te`, `ml`, `gu`, `pa`, `or`); check `https://huggingface.co/gnumanth/ninada/tree/main/onnx` before enabling a new channel. If no model exists, the channel still works through the device voice and Ninada's Klatt fallback.
+4. Nothing else: `server.py`, `build_snapshot.py`, the snapshot workflow, the language menu, and the voice picker are all registry-driven. Run `python3 tools/build_snapshot.py` to publish the new channel.
 
 ## Privacy and attribution
 
 ON reads public RSS summaries and links every story back to its publisher. Headlines and summaries remain the property of their respective publications. Static deployments fetch feeds from GitHub's runners; visitors' browsers never fetch RSS directly. They download the resulting JSON snapshots and may load preview images from publisher CDNs (with `referrerpolicy="no-referrer"`).
+
+The first time a visitor plays a language, their browser downloads that language's voice model (about 22–28 MB) from Hugging Face and caches it locally. The model request carries the visitor's IP to Hugging Face; no story text or listening history is sent. The engine version check goes to jsDelivr. If you need to avoid third-party requests entirely, select **Use device voice**, or self-host the two model files and point `assets/tts-worker.js` at them.

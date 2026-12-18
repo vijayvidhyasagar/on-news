@@ -463,7 +463,8 @@ class ONHandler(SimpleHTTPRequestHandler):
                 "default-src 'self'; img-src 'self' data: https: blob:; "
                 "style-src 'self' 'unsafe-inline'; "
                 "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; "
-                "connect-src 'self' blob: https://cdn.jsdelivr.net https://huggingface.co "
+                "connect-src 'self' blob: https://cdn.jsdelivr.net https://data.jsdelivr.com "
+                "https://huggingface.co "
                 "https://*.huggingface.co https://*.hf.co https://ipwho.is; "
                 "worker-src 'self' blob:; font-src 'self'; media-src 'self' blob: https:; "
                 "base-uri 'self'; form-action 'self'; frame-ancestors 'none'",

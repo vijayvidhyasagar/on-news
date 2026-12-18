@@ -11,7 +11,7 @@ This guide covers two paths:
 1. **OBS on your own computer** — easiest and best quality.
 2. **Oracle Cloud free tier (headless)** — a 24/7 channel with no desktop.
 
-There is also a short section on audio, because browser TTS is the one part
+There is also a short section on audio, because the voice is the one part
 that needs care when you capture a page.
 
 ---
@@ -98,7 +98,7 @@ stream URL when the production needs them:
 | Flag | What it does | Related settings |
 | --- | --- | --- |
 | `stream=1` | Capture-safe mode: starts without the curtain, ignores stage clicks, hides cursor/status, keeps `C` | — |
-| `override=1` | Manual breaking banner with a multi-topic Override desk, read aloud in the channel voice | `obreak=1`, `otopic`, `ohead`, `osource`, `osummary`, `oticker` |
+| `override=1` | Enables the multi-topic Override desk, read aloud in the channel voice | `obreak=1`, `otopic` |
 | `duck=1` | Music ducks under speech and restores afterwards | `duckVolume` (default `0.18`) |
 | `brand=1` | Brand name/tagline, accent, logo, watermark | `brandName`, `brandTag`, `accent`, `logo`, `watermarkText` |
 | `rundown=1` | Story reorder/pin/remove, holds, ticker speed | `hold`, `tickerSpeed` |
@@ -119,19 +119,27 @@ https://<user>.github.io/<repo>/studio.html?lang=ta&shot=wide&autoplay=1&control
 ### Operator controls
 
 Click anywhere on the studio (or press `C`) to show the panel. It has a fixed
-header with a close button and a scrollable body grouped into sections:
+header with a close button, a tab bar, and a scrollable body. **Broadcast** opens
+first so the channel language is the first thing you see:
+
+- **Broadcast:** language, shot, scene, and green screen;
+- **Voice & audio:** studio or device voice, speech pace, speech and music
+  volume, Test voice, and background music;
+- **Studio:** quick presets, optional features, story rundown and timing,
+  branding, lower-third and subtitles, QR/social card, sponsor slot, offline
+  card, look presets, presenter and story-card sizing, Arrange, and Playback;
+- **Override desk:** up to twelve complete override topics, each with headline,
+  source, summary, ticker, and optional image or video; **On air**,
+  **Previous**, **Next**, reorder, and remove controls.
+
+Inside those tabs:
 
 - **Quick presets:** Full studio, Graphics only, Presenter only, Green key,
   Green + screen, and Reset layout;
-- **Features:** one enable/disable checkbox each for stream mode, manual
-  override, music ducking, branding, rundown/timing, lower-third templates,
-  full-bleed photo, QR/social card, sponsor slot, offline card, subtitle
-  styles, and look presets;
-- **Manual override:** show/hide the breaking banner, edit
-  headline/source/summary/ticker, and push or clear the override;
-- **Override desk:** a separate tab with up to twelve complete override topics,
-  each with headline, source, summary, ticker, and optional image or video;
-  **On air**, **Previous**, **Next**, reorder, and remove controls;
+- **Features:** one enable/disable checkbox each for stream mode, music ducking,
+  branding, rundown/timing, lower-third templates, full-bleed photo, QR/social
+  card, sponsor slot, offline card, subtitle styles, and look presets (the
+  override desk enables its own runtime flag when a topic goes on air);
 - **Story rundown & timing:** ticker speed, global story hold, and the live
   story list with move, pin, remove, and per-story hold controls;
 - **Branding:** brand name, tagline, accent colour, logo URL, and watermark
@@ -186,36 +194,31 @@ changing a preset or layer visibility later does not wipe the drag offsets.
 
 ### Optional feature workflow
 
-Enable only what the show needs from the **Features** group; each checkbox is
-written to the URL and can be disabled instantly without reloading. The
-optional sections below it only affect their own layer.
+Enable only what the show needs from the **Features** group on the **Studio**
+tab; each checkbox is written to the URL and can be disabled instantly without
+reloading. The optional sections below it only affect their own layer, and the
+**Override desk** tab works independently of that group.
 
 - **Stream mode** is the capture-safe setup: the start curtain is skipped, a
   stray click on the stage never opens the operator panel, and the cursor and
   status line stay hidden. Press `C` to open the panel deliberately.
-- **Manual override** is a bottom breaking bar. **Push override** puts it on
-  air, cancels current speech, and mirrors the headline, source, summary, and
-  ticker line into the normal graphics. It also reads the localized breaking
-  cue, headline, and summary with the channel voice, pace, and speech volume.
-  **Push override** again re-reads edited copy. Pause and Play work normally,
-  and no story advances underneath the banner. **Clear** restores the current
-  story and restarts its speech; if the broadcast was paused, Play starts the
-  story from the top. `obreak=1` reopens the same override and reads it after
-  **Go live** (or automatically with `stream=1`).
-- **Override desk** is the same feature's multi-topic tab. Add a card per
-  breaking item, fill its headline/source/summary/ticker, attach an image or
-  video by file or `https:` URL, then press **On air**. The card replaces the
-  banner copy, shows its media on the wall/image screen, and reads with the
-  channel voice. When the read finishes, the photo holds for 8 seconds or the
-  video plays once on the enlarged stage; **Full screen + audio** adds the
-  video's sound, and without it the enlarged video is muted. Opening the stage
-  tucks the operator panel away so the media fills the screen. The enlarged
-  stage closes itself (video end, photo timer) or with `Esc`/ **Close**. A card
-  with media but no text goes straight to the enlarged moment. **Previous** and
-  **Next** step through the desk, and the active topic id travels as `otopic`
-  so a restored `obreak=1` link reopens that card. Text is saved in
-  `localStorage`, uploaded media in IndexedDB, and the desk holds up to twelve
-  topics; copy the studio link or use remote URLs when moving machines.
+- **Override desk** is the override surface. Add a card per breaking item, fill
+  its headline/source/summary/ticker, attach an image or video by file or
+  `https:` URL, then press **On air**. The card replaces the banner copy, shows
+  its media on the wall/image screen, and reads with the channel voice. When the
+  read finishes, the photo holds for 8 seconds or the video plays once on the
+  enlarged stage; **Full screen + audio** adds the video's sound, and without it
+  the enlarged video is muted. Opening the stage tucks the operator panel away
+  so the media fills the screen. The enlarged stage closes itself (video end,
+  photo timer) or with `Esc`/ **Close**. After it closes, the override clears and
+  the rundown resumes with the next regular story when **Auto advance** is on;
+  pausing holds that hand-back, and with auto advance off the override stays on
+  air until **Clear override**. A card with media but no text goes straight to
+  the enlarged moment. **Previous** and **Next** step through the desk, and the
+  active topic id travels as `otopic` so a restored `obreak=1` link reopens that
+  card. Text is saved in `localStorage`, uploaded media in IndexedDB, and the
+  desk holds up to twelve topics; copy the studio link or use remote URLs when
+  moving machines.
 - **Music ducking** lowers only the bed, not the speech. The menu sets
   `duckVolume` as a multiplier of `musicVolume`; pause, story end, an override,
   or disabling the feature restores the operator's chosen music level.
@@ -256,12 +259,17 @@ walk and run in the `close` shot, never interrupts a running action with a
 random one, and starts again from the top on a fresh broadcast. Entrances and
 exits stay manual. Use `?actions=0` to disable all automatic movement.
 
-The voice picker ranks neural/natural/Google/Microsoft voices ahead of espeak
-and speech-dispatcher `Tamil+Name` variants. The chosen voice is saved per
-language in `localStorage`, not in the URL, and is restored automatically.
-Changing the voice while a story is playing restarts that story with the new
-voice. **Test voice** speaks a short sample in the selected language and is
-meant to be used before going live or between stories.
+The **Voice** picker lists the two studio voices first and then the device
+voices. The studio voice is the default, so a plain studio URL reads with
+Ninada. Picking a device voice switches that channel to `speechSynthesis` and
+ranks neural/natural/Google/Microsoft voices ahead of espeak and
+speech-dispatcher `Tamil+Name` variants. The chosen studio voice or device voice
+is saved per language in `localStorage`, not in the URL, and is restored
+automatically. Changing the voice while a story is playing restarts that story
+with the new voice. **Test voice** speaks a short sample in the selected
+language and is meant to be used before going live or between stories. On a
+first run it downloads that language's model, so test each channel once before
+the show.
 
 Speech pace is a multiplier over a per-language baseline: Tamil `0.9`,
 Malayalam `0.88`, Hindi `0.92`, the other Indic channels `0.9`, English `1.0`.
@@ -310,10 +318,11 @@ practical lights, floor bounce, wall grid, and the glow around the wall screen,
 so switching scenes reads as a different set rather than a colour wash. Scenes
 are saved as `?scene=<name>` only when they differ from the default.
 
-Pause hard-cancels the current speech utterance and re-speaks that chunk from
-the start when you resume. This is intentional: several browser speech engines
-ignore `speechSynthesis.pause()` or never recover from it. The offline neural
-voice is unaffected because native audio pause is reliable.
+Pause hard-cancels the current speech and re-speaks that sentence from the
+start when you resume. This is intentional: several browser speech engines
+ignore `speechSynthesis.pause()` or never recover from it. The default studio
+voice stops its worker stream and keeps the model warm, so resuming is instant
+and never re-downloads.
 
 Keyboard: `Space` pause, `N` next, `G` green screen, `A` anchor + subtitles,
 `T` cards + next, `S` image screen, `C` show controls, `H` hide controls, `1`–`8`
@@ -340,11 +349,13 @@ walk cycle. Keep custom OBS overlays out of those safe areas.
 
 OBS gives you the best control over audio, bitrate and scene switching.
 
-> **Use a real browser window, not OBS's Browser source.** OBS embeds CEF, and
-> CEF usually does **not** implement `speechSynthesis` at all — the page would
-> look perfect and stay silent. Capture a real Chrome/Chromium/Firefox window
-> instead. The OBS Browser source is only appropriate if you supply audio some
-> other way (for example a cloud-TTS `<audio>` track).
+> **Use a real browser window, not OBS's Browser source.** The default studio
+> voice runs inside the page, so in principle a Browser source can carry it, but
+> OBS embeds CEF, which throttles background threads, blocks autoplay audio
+> until a click, and may lack the WebAssembly features the voice needs. A real
+> Chrome/Chromium/Firefox window captured by OBS is far more reliable. The OBS
+> Browser source is only appropriate if you supply audio some other way (for
+> example a cloud-TTS `<audio>` track).
 
 ### 2.1 Open the studio in a real browser
 
@@ -389,16 +400,16 @@ In **Settings → Output → Streaming**, set:
 
 ### 2.3 Capture the speech audio
 
-`speechSynthesis` is generated by the operating system's speech engine, not by
-an `<audio>` element inside the page, so a window capture alone will not carry
-it. Add an audio capture source:
+The default studio voice is generated in the page and played through a Web
+Audio `AudioContext`, so it behaves like any other tab audio. Add an audio
+capture source:
 
 Pick one of these:
 
 - **Windows / macOS:** add **Audio Output Capture** (called *Desktop Audio* on
-  Windows). It records the system output, including browser TTS. On macOS,
-  install [BlackHole](https://existential.audio/blackhole/) or Loopback and
-  route the browser to it.
+  Windows). It records the system output, including the studio voice and the
+  background music. On macOS, install [BlackHole](https://existential.audio/blackhole/)
+  or Loopback and route the browser to it.
 - **Linux (PipeWire/PulseAudio):** add **Audio Output Capture** and choose the
   monitor of the sink the browser uses. For example:
 
@@ -413,6 +424,10 @@ Pick one of these:
 > If you hear the anchor but OBS records silence, this is almost always the
 > cause. The 3D video comes from the window capture; the voice comes from the
 > system output.
+
+> **If a channel is set to the device voice**, `speechSynthesis` is generated
+> by the operating system's speech engine instead, so it still needs the same
+> desktop/monitor capture source.
 
 ### 2.4 Start the YouTube stream
 
@@ -437,7 +452,7 @@ The flow is:
 
 ```text
 Xvfb (virtual display)
-  └── Chromium kiosk → studio.html (WebGL + speechSynthesis)
+  └── Chromium kiosk → studio.html (WebGL + studio voice)
         └── PulseAudio sink → ffmpeg captures picture + monitor audio
               └── RTMP → YouTube
 ```
@@ -452,9 +467,13 @@ Xvfb (virtual display)
    ```bash
    sudo apt update && sudo apt upgrade -y
    sudo apt install -y git python3 python3-pip ffmpeg xvfb \
-     pulseaudio pulseaudio-utils speech-dispatcher speech-dispatcher-espeak-ng \
-     espeak-ng unclutter
+     pulseaudio pulseaudio-utils unclutter
    ```
+
+   The `speech-dispatcher` / `espeak-ng` packages are only needed if you plan
+   to run a channel on the **device voice**. The default studio voice needs
+   neither; it only needs Chrome/Firefox and network access to Hugging Face for
+   the first model download.
 
 5. Install Chromium. On Ubuntu 24.04 the snap is easiest, but snap Chromium can
    be awkward in a service. Google Chrome stable is usually more predictable:
@@ -582,32 +601,48 @@ WantedBy=multi-user.target
 
 ---
 
-## 4. Audio quality: browser TTS vs cloud TTS
+## 4. Audio quality: studio voice, device voice, cloud TTS
 
-`studio.html` uses the browser's `speechSynthesis`, the same engine as the main
-site. On a normal desktop this gives good results with Microsoft/Google/Apple
-voices. The studio scores the installed voices and prefers neural/natural
-engines, so on Windows or macOS Tamil should automatically select a natural
-voice instead of a legacy SAPI voice.
+`studio.html` now defaults to the **ON studio voice** (Ninada), a 24 kHz neural
+voice that runs inside the page with WebAssembly. It needs no installed system
+voice, so a bare Linux server or a headless Chromium kiosk gets the same voice
+as a desktop. A female voice is the default; a male voice is available in the
+studio panel, and both are saved per channel.
 
-On a bare Linux server the available engine is usually `espeak-ng` through
-`speech-dispatcher`. It is reliable but robotic, and every `Tamil+Name` variant
-is the same engine with a different pitch preset. The studio still slows the
-pace and uses shorter chunks for Tamil, but it cannot turn espeak into a neural
-voice. That is fine for testing, but most channels will want one of these:
+- **Coverage:** English, Tamil, Hindi, Telugu, Malayalam, Kannada, Bengali and
+  Marathi.
+- **First play:** each language downloads its model once (about 22 MB on mobile
+  devices, 28 MB on desktop-class CPUs) from Hugging Face and caches it in the
+  browser. Preload a channel by opening the studio once and starting a story, or
+  by selecting each language in turn.
+- **Speed:** inference is single-threaded WASM on a static host (no COOP/COEP).
+  A 4-OCPU Ampere instance is comfortable; a two-core laptop runs a few times
+  slower than real time, which is fine because the studio streams sentence by
+  sentence. It does not block the 3D animation.
+- **No voice at all:** if the model cannot load, the studio falls back to
+  Ninada's built-in Klatt synthesizer, then to the device voice, and finally to
+  a silent visual bulletin. It never freezes the rundown.
 
-1. **Run OBS on a desktop** where Chrome/Edge has neural voices installed.
-   Windows has Microsoft neural voices; macOS has Siri/Enhanced voices.
-2. **Use cloud TTS and play the audio in the page.** Render each story to an
+**Device voice.** Set a channel to **Use device voice** in the panel or open it
+with `?engine=system`. On a normal desktop this gives good results with
+Microsoft/Google/Apple voices, and the studio scores the installed voices so it
+prefers neural/natural engines. On a bare Linux server the device engine is
+usually `espeak-ng` through `speech-dispatcher`, which is reliable but robotic.
+The studio still slows the pace and uses shorter chunks for Tamil, but it cannot
+turn espeak into a neural voice.
+
+**Cloud TTS.** For the most expressive long-term channel, a licensed cloud or
+pre-rendered voice still wins:
+
+1. **Use cloud TTS and play the audio in the page.** Render each story to an
    MP3/WAV with Google Cloud TTS, Azure Speech, ElevenLabs, or Sarvam AI (good
    Indic voices), then play it through an `<audio>` element or Web Audio. OBS
    captures page audio reliably, and the voice quality is much higher.
-3. **Pre-render a bulletin** and play it as a normal audio/video source in OBS.
+2. **Pre-render a bulletin** and play it as a normal audio/video source in OBS.
 
-The first option is the least work; the second is the best long-term setup for
-a 24/7 Tamil channel. The studio page already exposes a small anchor API
-(`startChunk`, `syncChar`, `finishChunk`, `pause`, `resume`, `stop`), so an
-audio-based player can drive the same lip sync.
+The studio page exposes a small anchor API (`startChunk`, `syncChar`,
+`finishChunk`, `pause`, `resume`, `stop`), so an audio-based player can drive
+the same lip sync.
 
 ---
 
@@ -620,9 +655,11 @@ audio-based player can drive the same lip sync.
   is comfortable. On a 1-OCPU micro instance, stream 720p30 at ~2500 Kbps.
 - **Frame drops:** lower `FPS` to 25 or `RES` to 1280x720 before lowering the
   bitrate too far; a clean 720p stream looks better than a stuttering 1080p.
-- **Model size:** `assets/model.glb` is 11.5 MB. It loads once per browser
-  session and is cached by the browser and CDN. For a faster first paint,
-  compress it with Draco or meshopt and resize textures (see the README).
+- **Model size:** the default `assets/female_model.glb` is 17.8 MB and the
+  optional `assets/male_model.glb` is 11.5 MB. Only the selected presenter
+  loads, once per browser session, and is cached afterwards; switching models
+  fetches the other GLB on demand. For a faster first paint, compress both
+  with Draco or meshopt and resize textures (see the README).
 - **Green screen:** use `?green=1` and chroma-key the captured browser window
   in OBS if you want a custom studio background. Add `?bare=1` when you only
   want the presenter, with no lower-third, ticker or branding. Green-screen
@@ -635,14 +672,18 @@ audio-based player can drive the same lip sync.
   **Cards + next**); to keep ON's cards on the green background while a custom
   presenter is composited in, use `?anchor=0`. The **Anchor + subtitles**,
   **Cards + next** and **Image screen** toggles apply the same choices live.
-- **Language voices:** each language needs an installed voice. Check with
-  `spd-say -L | grep -i tamil` (or the matching language). A missing voice makes
-  the page fall back to a silent visual bulletin rather than stopping.
+- **Language voices:** the default studio voice has a model for every channel,
+  but the first play in each language downloads it (about 22–28 MB). Preload
+  each channel before going live so the first story does not wait. If a channel
+  is set to **Use device voice**, it needs an installed voice instead; check
+  with `spd-say -L | grep -i tamil` (or the matching language). A missing voice
+  makes the page fall back to a silent visual bulletin rather than stopping.
 - **Tamil clarity:** open the panel before going live and confirm the **Voice**
-  picker does not say `Tamil+…` or `No voice`. Prefer a neural/natural Google or
-  Microsoft voice where available. Keep **Speech pace** at `Normal · 1.0×` to
-  start; the Tamil baseline already produces 0.9×. Test with **Test voice**
-  before the first story.
+  picker shows **ON Studio · Female** (or **Male**) rather than a device voice.
+  If you deliberately use a device voice, avoid `Tamil+…` and prefer a
+  neural/natural Google or Microsoft voice. Keep **Speech pace** at
+  `Normal · 1.0×` to start; the Tamil device baseline already produces 0.9×.
+  Test with **Test voice** before the first story.
 
 ---
 
@@ -650,11 +691,12 @@ audio-based player can drive the same lip sync.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Page runs, no voice | No voice for the language, or blocked autoplay | Install `speech-dispatcher-espeak-ng`; click **Go live** once; use `autoplay=1` with an audio-friendly browser |
-| Tamil is hard to understand | The browser picked an espeak/`Tamil+Name` voice, or the pace is too fast | Open the panel, choose the best neural voice in **Voice**, set **Speech pace** to `Normal · 1.0×` or slower, and use **Test voice** |
+| Page runs, no voice | The model is still downloading, the engine is blocked, or the channel uses a device voice with no installed voice | Wait for the progress line to finish; click **Go live** once so the `AudioContext` unlocks; if the channel is on **Use device voice**, install `speech-dispatcher-espeak-ng` or switch back to the studio voice |
+| Tamil is hard to understand | The channel was switched to a device espeak/`Tamil+Name` voice, or the pace is too fast | Open the panel and choose **ON Studio · Female** (or **Male**), set **Speech pace** to `Normal · 1.0×` or slower, and use **Test voice** |
+| Studio voice never starts | No gesture yet, the model download failed, or the browser blocks WASM | Click once inside the studio, check the network to `huggingface.co`, then reload. The status line names the fallback if it switched engines |
 | Voice sounds rushed at the end of words | Long chunks or a fast engine | Keep the language baseline, lower **Speech pace**, or use **Test voice** to compare voices |
 | Story text looks cropped or too small | The card is wider/narrower than the headline needs | Open **Arrange on stage**, choose **Story card** in the target picker, drag a corner to change its width (text reflows), then **Done**. **Reset placement** clears the offsets. |
-| Voice works locally, not in OBS | OBS Browser source (CEF) has no Web Speech, or system TTS is not captured | Capture a real browser window and add Desktop Audio / Audio Output Capture (monitor sink) |
+| Voice works locally, not in OBS | OBS Browser source (CEF) throttles audio/WASM, or system TTS is not captured | Capture a real browser window and add Desktop Audio / Audio Output Capture (monitor sink) |
 | Black 3D canvas | WebGL unavailable in headless Chromium | Add `--enable-unsafe-swiftshader --use-angle=swiftshader` |
 | Stream connects then drops | Bitrate too high or CPU overloaded | Lower `BITRATE`, `FPS`, or `RES` |
 | Anchor walks off-centre | A walk action is running | Wait for it to finish, or press an action button such as **Present** |
@@ -663,7 +705,7 @@ audio-based player can drive the same lip sync.
 | Presenter head is cropped | `modelSize=large` in the `close` shot | Use `medium`, switch to `shot=wide`, or lower the model with `modelLevel=low` |
 | Ticker looks empty | Old cached CSS, or reduced motion used to disable the animation | Hard-refresh the page. The current ticker starts visible and still runs slowly under reduced motion. |
 | Breaking banner or sponsor card stays blank | The feature is on but its text fields are empty | Fill **Headline**/**Summary** or **Sponsor text** in the panel, or untick the feature |
-| Override banner is silent | The channel has no installed voice, or the broadcast is paused | Test the voice in **Voice**, install a system voice, or press Play; the override reads when the channel is live |
+| Override banner is silent | The model is still downloading, the broadcast is paused, or a device-voice channel has no installed voice | Wait for the progress line, press Play, and test the voice in **Voice**; the override reads when the channel is live |
 | Desk media does not show | The **Image screen** layer is off, the file was cleared, or a remote URL is not `https:` | Enable **Image screen**, re-attach the file, and use an `https:` URL on a static host (the local CSP also allows `blob:` uploads) |
 | Enlarged video is silent | **Full screen + audio** is off, or the browser blocked audible autoplay | Tick the per-topic checkbox; if the browser still blocks sound, the video plays muted and its native controls stay visible for unmuting |
 | Photo or video keeps playing/reappearing | An old tab is still open on the same desk | Close other studio tabs; the desk is browser-local and each tab owns its own presentation timer |
@@ -680,7 +722,7 @@ audio-based player can drive the same lip sync.
 2. Confirm the clock, LIVE bug, lower-third, wall screen and ticker are visible; the ticker must show text and scroll, and the subtitle must appear while the anchor is speaking.
 3. Confirm the lower-third and wall screen do not cover the presenter in the wide shot, the photo is on the screen rather than in the lower-third, and the full photo is visible without cropping.
 4. Let it read several stories so you see the wall screen update, the subtitles change with each spoken chunk, and the transition poses move through the rotation. Move the mouse and confirm the operator panel does **not** appear; click the studio and confirm it does.
-5. If you enabled optional features, open the **Features** group and verify each one: push and clear the override, confirm both the banner and the spoken headline/summary in the selected channel, open **Override desk** and put one image and one video topic on air to check the wall media and the enlarged moment, duck the music during a story, check the brand/watermark, reorder one rundown item, preview the sponsor and offline cards, and try the selected template, subtitle style, and look. Disable anything the show does not need before capturing.
+5. If you enabled optional features, open the **Studio** tab's **Features** group and verify each one: switch the channel in **Broadcast**, check the voice in **Voice & audio**, open **Override desk** and put one image and one video topic on air to check the wall media, the enlarged moment, and the automatic return to the rundown, duck the music during a story, check the brand/watermark, reorder one rundown item, preview the sponsor and offline cards, and try the selected template, subtitle style, and look. Disable anything the show does not need before capturing.
 6. With `stream=1`, confirm the cursor and status line stay hidden and a stage click does not open the panel; press `C` to confirm the panel still opens.
 7. Record 30 seconds with `OUTPUT=/tmp/test.mp4 ./tools/stream.sh`.
 8. Play the file: picture sharp, voice audible, no cursor or control panel.

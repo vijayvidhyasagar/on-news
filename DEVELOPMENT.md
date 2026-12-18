@@ -4,7 +4,7 @@
 >
 > **Status:** working prototype with a multilingual news reader, a procedural 3D anchor, a full-screen streaming studio, and both live-server and static GitHub Pages deployments.
 >
-> **Last updated:** 2026-12-02
+> **Last updated:** 2026-12-18
 >
 > **Naming:** ON stands for **Open News Network**. Visible copy, channel labels, and internal identifiers all use the ON namespace: `on.lang`, `on.theme`, `on.player.preferences.v1`, `on-studio-voices`, `on.anchor.autostart`, `ON_LANGUAGES`, `ON_LANGUAGE_ORDER`, `window.__onAnchor`, `ONHandler`, and the `on-*` tooling names.
 
@@ -54,15 +54,15 @@ Two caveats before using this as a precise audit trail:
 | Product | ON (Open News Network), a listen-first multilingual news site |
 | Channels | 8: Tamil `ta`, English `en`, Hindi `hi`, Telugu `te`, Malayalam `ml`, Kannada `kn`, Bengali `bn`, Marathi `mr` |
 | UI | Fully translated per channel; Tamil leads the language order |
-| Reader | Browser `speechSynthesis` with chunking, voice selection, speed control, auto-advance |
-| Optional voice | Offline MMS/VITS neural voice via Transformers.js for `en, ta, hi, bn, kn` |
-| 3D anchor | Rigged avatar with ARKit blendshapes, procedural lip sync, gestures, locomotion, camera shots |
-| Studio | `studio.html`, a 16:9 broadcast page with selectable scenes, wall screen, lower-third, speech subtitles, ticker, LIVE bug, clock, click-only controls, green-screen and bare modes |
+| Reader | Studio voice (Ninada WASM/ONNX) by default, with device `speechSynthesis` as a per-channel fallback; chunking, voice selection, speed control, auto-advance |
+| Studio voice | In-browser 24 kHz Ninada neural voice for all eight channels, female default / male optional, one cached model per language and device tier |
+| 3D anchor | Selectable female (default) or male rigged avatar with ARKit blendshapes, procedural lip sync, gestures, locomotion, camera shots; runtime swaps preserve pose, speech, and placement |
+| Studio | `studio.html`, a 16:9 broadcast page with selectable scenes, wall screen, lower-third, speech subtitles, ticker, LIVE bug, clock, click-only controls (including anchor model), green-screen and bare modes |
 | Live backend | `server.py`, dependency-free Python RSS proxy + static server |
 | Static backend | `data/news-<lang>.json` snapshots written every 30 minutes by GitHub Actions |
 | Offline data | `data/fallback-<lang>.json`, used when no snapshot is available |
 | 3D dependencies | three.js `0.170.0` and `GLTFLoader` from jsDelivr, imported as ES modules |
-| Model | `assets/model.glb`, 11.5 MB, 84 nodes, 10 meshes, 1 skin, 73 joints, 0 animation clips |
+| Model | `assets/female_model.glb` (default, 17,810,184 bytes / ~17.8 MB) and `assets/male_model.glb` (11,527,588 bytes / ~11.5 MB); both share a 73-joint skeleton and ARKit blendshape names, 0 animation clips; only female has extra `earring`/`haircut` nodes |
 | Build step | None. Static files, classic scripts, and native ES modules. |
 | Deployment | GitHub Pages (static), or any host running `server.py` (live) |
 | Streaming | OBS window capture or headless Xvfb + Chromium + ffmpeg; see `STREAMING.md` |
@@ -116,7 +116,6 @@ Both servers can run at the same time. Static mode skips `/api/news` and reads `
 | `/studio.html?actions=0&advance=0` | Manual, motion-free testing |
 | `/studio.html?lang=ta&rate=0.9` | Language and pace-multiplier override (Tamil baseline `0.9` still applies) |
 | `/studio.html?stream=1` | Capture-safe stream mode: auto-start, no stage-click panel, hidden cursor/status |
-| `/studio.html?override=1&obreak=1&ohead=…&oticker=…` | Breaking banner and ticker override on air |
 | `/studio.html?override=1&obreak=1&otopic=…` | Restores an Override-desk topic on air |
 | `/studio.html?brand=1&brandName=Metro&accent=%232f80ed` | Branded top bar, watermark, and accent |
 | `/studio.html?photo=1&qr=1&sponsor=1&offline=1` | Photo background, social card, sponsor bumper, and offline card |
@@ -172,6 +171,11 @@ Both servers can run at the same time. Static mode skips `/api/news` and reads `
 | C31 | 2026-12-10 | Optional studio features | Twelve URL-backed features with per-feature checkboxes: stream mode, manual override, ducking, branding, rundown, lower-third templates, full-bleed photo, QR/social card, sponsor slot, offline card, subtitle styles, and look presets |
 | C32 | 2026-12-11 | Spoken overrides | Manual override reads the localized breaking cue, headline, and summary with the channel voice; pause/resume, re-read, clear-to-story, and `obreak=1` restore are covered |
 | C33 | 2026-12-12 | Override desk and enlarged media | Multi-topic desk with per-topic text, uploaded/remote image or video, wall-screen media, one full-screen media moment after each read, optional video sound, pause/resume, IndexedDB persistence, and `otopic` restore |
+| C34 | 2026-12-15 | Default studio voice | Ninada WASM/ONNX becomes the default reader and studio engine for all eight channels, with vendored runtime, CDN auto-update, per-language Hugging Face models, worker synthesis, progress, female/male voices, and device-voice fallback |
+| C35 | 2026-12-16 | Override auto-return and split operator tabs | Override desk hands back to the next regular story automatically after its read and media moment; panel split into Broadcast / Voice & audio / Studio / Override desk; legacy single-banner override removed |
+| C36 | 2026-12-17 | S-class reader redesign ("The Signal Room") | New `assets/s-class.css` broadcast-observatory skin on a strict 60-30-10 palette, dark console panels in both themes, scroll-progress signal spine, bento news mosaic, default dark theme, verified across themes, breakpoints, and eight languages |
+| C37 | 2026-12-17 | Production-readiness QA pass | End-to-end reader/static/edge/offline/responsive/contrast verification; settings dialog focus + Escape, 24px tap targets, AA text contrast in both themes, light hero accent and dock opacity |
+| C38 | 2026-12-18 | Selectable anchor models | Female default and male avatar GLBs, runtime model swapping with state preservation, reader preference and settings select, studio Presenter select and URL restore |
 
 ---
 
@@ -273,6 +277,8 @@ Open the start page; the top story, queue, source list, and player should render
 
 ### C3 — Optional offline neural voice
 
+> **Historical.** This engine was replaced by Ninada in C34 and `assets/offline-tts.js` was removed. The section is kept to explain the earlier design; see C34 for current behaviour.
+
 **Goal:** give devices with no usable system voice a natural-sounding, fully client-side option.
 
 **Delivered**
@@ -358,7 +364,7 @@ Fallback briefings contain 60 stories per language, except Malayalam at 52.
 
 **Delivered**
 
-- `assets/model.glb` served locally; three.js and `GLTFLoader` imported lazily from jsDelivr `0.170.0`.
+- `assets/model.glb` originally served locally (superseded in C38 by `assets/female_model.glb` and `assets/male_model.glb`); three.js and `GLTFLoader` imported lazily from jsDelivr `0.170.0`.
 - Anchor stage markup and CSS in `index.html` and `assets/styles.css`: canvas, loader, fallback orb, CTA chip.
 - `assets/app.js` anchor bridge: lazy `import()`, mount, language sync, chunk start/sync/finish, pause/resume/stop, CTA visibility.
 - Procedural life: blinking, eye saccades, breathing, sway, entrance lift, smile/brow micro-expression.
@@ -367,7 +373,7 @@ Fallback briefings contain 60 stories per language, except Malayalam at 52.
 - Reduced-motion handling: gestures still play at half amplitude rather than disappearing.
 - `?anchorDebug=1` inspection hook, inert without the query parameter.
 
-**Key files:** `assets/anchor.js`, `assets/app.js`, `index.html`, `assets/styles.css`, `assets/model.glb`
+**Key files:** `assets/anchor.js`, `assets/app.js`, `index.html`, `assets/styles.css`, `assets/female_model.glb` / `assets/male_model.glb` (originally `assets/model.glb`; superseded in C38)
 
 **Verification**
 
@@ -531,6 +537,7 @@ C16 adds `waveLeft`, `weigh`, `chop`, and `explain`; see that checkpoint for the
 | --- | --- | --- | --- |
 | `lang` | `ta, en, hi, te, ml, kn, bn, mr` | `ta` | Channel |
 | `shot` | `wide, medium, close` | `wide` | Camera framing |
+| `anchorModel` | `female, male` | `female` | 3D presenter avatar; invalid values fall back to female and are stripped |
 | `green` | `1` | off | Chroma-key background |
 | `bare` | `1` | off | Presenter only |
 | `autoplay` | `1` | off | Start without a click |
@@ -562,7 +569,7 @@ C16 adds `waveLeft`, `weigh`, `chop`, and `explain`; see that checkpoint for the
 2. Stories are filtered for a title and capped at 60.
 3. `showStory(index)` updates the lower-third, next card, ticker, and source tag, then calls the speech path.
 4. The story is split at sentence boundaries using the language's `maxChunk` (see C13; English stays at 150, Tamil at 110).
-5. Each chunk is spoken with `SpeechSynthesisUtterance` at `state.rate × language baseline`; `onboundary` resyncs the anchor mouth, and `onend` waits for the language's pause before advancing. Sentence-ending chunks use the full pause; chunks continuing a split long sentence use at most 45 ms.
+5. Each sentence is spoken by `speakNeuralChunk()` through Ninada by default, with `speakChunkDevice()` (`speechSynthesis`) as the fallback, at the operator rate. The device path applies the language baseline and resyncs the anchor from `onboundary`; the neural path resyncs through `onStart`. Sentence-ending chunks use the full pause; chunks continuing a split long sentence use at most 45 ms.
 6. If speech is unavailable or a voice fails, the studio continues in silent mode: the progress bar is driven by an estimated duration, and the story still advances.
 7. There is a hard-stop watchdog at `1.8 × estimated duration + 8 seconds` to prevent a stuck story.
 8. After the last story, it loops unless `advance=0`.
@@ -1427,6 +1434,180 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
 
 ---
 
+### C34 — Default in-browser studio voice (Ninada)
+
+**Goal:** replace the browser's `speechSynthesis` default with a natural 24 kHz neural voice that runs entirely in the page, covers every channel, and never depends on which system voices a device happens to have installed.
+
+**Delivered**
+
+- **Engine:** [Ninada](https://github.com/hemanth/ninada) 5.1.2 (MIT), a VITS model with a `HiFi-GAN v1` studio vocoder and a distilled `c8c8_384 iSTFTNet` mobile vocoder, executed by ONNX Runtime Web (WASM). It supports the eight ON channels (`en, ta, hi, te, ml, kn, bn, mr`) plus Sanskrit and three other Indic scripts ON does not expose.
+- **Vendored runtime:** `assets/vendor/ninada/ninada.mjs`, `LICENSE`, `VENDORED.md`, and `assets/vendor/ninada/ort/` (`ort.wasm.min.mjs`, `ort-wasm-simd-threaded.mjs`, `ort-wasm-simd-threaded.wasm`). The page never needs a CDN to speak.
+- **Auto-update with local fallback:** `assets/tts-worker.js` asks `https://data.jsdelivr.com/v1/packages/npm/ninada/resolved?specifier=latest` for the newest version and imports `https://cdn.jsdelivr.net/npm/ninada@<version>/+esm` when reachable; otherwise it imports the vendored module. The model files are version-independent.
+- **Models:** fetched from `https://huggingface.co/gnumanth/ninada` on first play per language and cached in CacheStorage (`on-ninada-models-v1`). Keys are `onnx[/_mobile]/{lang}.onnx` (male) and `onnx[/_mobile]/{lang}_female.onnx`; the studio tier is about 27.93 MiB, the mobile tier about 21.68 MiB.
+- **Device tiers:** mobile when the user agent is mobile, `navigator.deviceMemory <= 4`, or `hardwareConcurrency <= 4`; otherwise studio. `?voiceTier=studio` or `?voiceTier=mobile` overrides the guess.
+- **Worker synthesis:** inference runs in `assets/neural-tts.js` → `Worker('assets/tts-worker.js', { type: 'module' })`, so studio animation and ticker never block. The worker streams `Float32Array` PCM with `clauseIndex`/`clauseCount` metadata, honours `rate`, supports cancellation, and keeps a two-entry voice cache. ORT is passed in explicitly (`ort.env.wasm.wasmPaths` points at the vendored folder); bare module resolution of `onnxruntime-web` does not work in the browser.
+- **Playback bridge:** `assets/neural-tts.js` owns one main-thread `AudioContext`, schedules chunks with an 8-second lookahead, exposes `progress`/`ready`/`clause` callbacks, and bounds `resume()` to 1.5 seconds so a blocked context returns `not-allowed` instead of hanging forever. It also exposes `stop()`, `dispose()`, and `voiceTier()`.
+- **Fallback chain:** if the model cannot load, the worker uses Ninada's zero-dependency Klatt synthesizer; if the engine cannot run, the page uses the device voice. Neither failure leaves the channel silent or frozen.
+- **Reader (`assets/app.js`):** prefs migrate once to version 2, where `engines[lang]` defaults to `ninada`; the device voice is still available. New `state.neural` bookkeeping, `neuralEnabled()`, `playbackAvailable()`, `speakNeuralArticle()`, a renamed `speakChunkSystem()`, neural pause/resume/stop, a Female/Male voice picker plus **Use device voice** / **Use studio voice**, a neural test voice, and boot-time `initNeuralVoice()`. Auto-start is skipped when Ninada is active because the `AudioContext` needs a gesture.
+- **Studio (`assets/studio.js`):** `state.engine` (default `ninada`, `?engine=system` overrides), `state.neuralVoice` persisted under `on-studio-neural-voice`, `neuralActive()`, per-sentence `speakNeuralChunk()` with a device-voice fallback, pause/cancel, a voice picker that lists **ON Studio · Female/Male** before device voices, download progress in the status line, and a click/Play retry when the audio context was blocked. `initNeural()` runs before the voice list so the picker is correct on first paint.
+- **i18n:** `assets/languages.js` gained `voiceFemale`, `voiceMale`, `studioVoiceHint`, `neuralPreparingMb`, `neuralPreparingCached`, `neuralReady`, `neuralFallback`, and `neuralFallbackSystem`, and the old "offline voice" strings were rewritten as studio-voice copy in all eight languages.
+- **CSP:** `server.py` now allows `https://data.jsdelivr.com` in `connect-src` alongside jsDelivr, Hugging Face hosts, `blob:`, and `'wasm-unsafe-eval'`.
+
+**Measured performance**
+
+- Mobile tier on a 2-core AMD A4-4350B: roughly 2.3–2.8× real time.
+- Studio tier on the same machine: roughly 7.9× real time.
+- Threads stay unavailable because static hosts send no COOP/COEP; a same-origin COI iframe did not become cross-origin isolated either, so the worker stays single-threaded.
+
+**Verification**
+
+- Headless Firefox: worker synthesis with both the vendored and CDN engines; mobile-tier model download with progress; all eight languages boot with the correct Female/Male options and translated copy; reader download → Reading → pause/resume → next story; studio download → "ON Studio voice · Female · 22 MB" → pause/resume → Female→Male → Telugu channel; and the enlarged topic image still opens after override speech.
+- The audible path was exercised with an injected fake `AudioContext`, because headless Firefox cannot resume a real one. Real-device audibility should still be spot-checked before a live show.
+
+**Key files:** `assets/neural-tts.js`, `assets/tts-worker.js`, `assets/vendor/ninada/`, `assets/app.js`, `assets/studio.js`, `assets/languages.js`, `index.html`, `studio.html`, `server.py`, `README.md`, `STREAMING.md`, `DEPLOYMENT.md`, `DEVELOPMENT.md`
+
+**Notes**
+
+- This supersedes the MMS/Transformers.js voice in C3. The old engine and its non-commercial checkpoints were removed.
+- The first play in a language downloads its model; the UI must always show progress so a cold start does not look like a freeze.
+- Keep the device voice reachable. It is the only option on browsers without WASM/Web Audio and the simplest way to avoid third-party downloads.
+
+---
+
+### C35 — Override auto-return and split operator tabs
+
+**Goal:** let a finished override hand the broadcast back to the normal rundown on its own, and make the operator panel easier to scan by giving language and voice their own tabs. The separate Override desk had made the legacy single-banner controls in the Studio tab redundant, so they were removed as well.
+
+**Delivered**
+
+- **Automatic return:** after an override topic finishes reading and its one enlarged media moment ends, `maybeResumeAfterOverride()` clears the override with `setBreaking(false, { resume: false, status: 'Override complete — resuming the rundown' })` and calls `nextStory()` to continue with the next regular story. It is gated on `state.autoAdvance`, `state.started`, and `!state.paused`.
+- **Media-aware timing:** the return waits for the enlarged stage (`state.videoStageActive` / `state.mediaPresentTimer`) instead of cutting a photo or video short. Photos hold for `TOPIC_MEDIA_HOLD` (8 s), videos end on `onended`, and closing the stage with `Esc`/ **Close** returns immediately. Topics without media use a short `1800 ms` fallback timer; a topic with media that fails to display still returns rather than lingering.
+- **State and helpers:** new `state.overrideReturnPending` and `state.overrideReturnTimer`, plus `cancelOverrideReturn()`, `maybeResumeAfterOverride()`, `scheduleOverrideReturn()`, and `finishMediaStage()`. Starting a new read, clearing by hand, pausing, turning **Auto advance** off, or disabling the override feature cancels a pending return. Play resumes a return that was held by a pause.
+- **`setBreaking` options:** `setBreaking(active, options = {})` gained `options.resume` and `options.status`. A manual **Clear override** keeps `resume` unset and re-reads the interrupted story; the automatic return passes `resume: false` so it advances instead of repeating.
+- **Four operator tabs:** the panel now has **Broadcast | Voice & audio | Studio | Override desk**, with **Broadcast** active by default. **Broadcast** holds the channel language, shot, scene, and green screen; **Voice & audio** holds the studio/device voice, speech pace, speech and music volume, **Test voice**, and background music. The **Studio** tab keeps presets, features, rundown, branding, graphics, arrange, and playback. Tabs wrap on narrow screens (`flex-wrap: wrap`) and `setControlTab()` drives all four panes generically.
+- **Legacy override removal:** deleted the Studio tab's **Manual override** section (`ctrlBreaking`, `ctrlOverrideHeadline`, `ctrlOverrideSource`, `ctrlOverrideSummary`, `ctrlOverrideTicker`, `ctrlPushOverride`, `ctrlClearOverride`), the `featOverride` feature checkbox, the `state.overrideHeadline`/`overrideSource`/`overrideSummary`/`overrideTicker` values, `legacyOverride()`, `hasLegacyOverrideCopy()`, and the `ohead`/`osource`/`osummary`/`oticker` URL parameters. `activeOverride()` now falls back to `emptyOverride()`, and `activateTopic()` still enables `override=1` automatically the first time a card goes on air.
+- **Copy:** the Override desk hint and the stage labels describe the automatic hand-back, and the panel's default tab puts the language selector in front of the operator.
+- **Docs:** `README.md`, `STREAMING.md`, and `DEPLOYMENT.md` were updated for the tabs, the desk-only override, the auto-return, and the removed URL parameters; the deployment checklist now verifies the hand-back and the split tabs.
+
+**Verification**
+
+- Headless Firefox (`/tmp/opencode/marionette.py`) on the local `server.py` (CSP on): all four tabs render with **Broadcast** active, `ctrlLang` and the voice picker appear in their own panes, the legacy fields are absent, and the console is clean.
+- Auto-return exercised through a fake `AudioContext` on a static server: a no-media topic returned after its read, a photo topic held the stage ~8 seconds before returning, a video topic returned when the clip ended, and an early **Close** returned immediately. Every case advanced to the story that was **Next** before the override.
+- Gating: pausing mid-override kept it on air until Play; turning **Auto advance** off kept it on air until it was re-enabled; re-enabling continued the hand-back. After returning, the URL had `override=1` but no `obreak`, `ohead`, or other legacy parameters.
+- All eight languages still switch from the **Broadcast** tab with localized headlines and voices, and a 500 px-wide window keeps the four tabs on one row with no horizontal overflow.
+
+**Key files:** `studio.html`, `assets/studio.js`, `assets/studio.css`, `README.md`, `STREAMING.md`, `DEPLOYMENT.md`, `DEVELOPMENT.md`
+
+**Notes**
+
+- Keep `resume: false` for the automatic path. The manual **Clear override** is the only place that should re-read the interrupted story.
+- Media-stage closes must call `finishMediaStage()`, not `hideVideoStage()`, so the return fires. Re-reads and clears still use `hideVideoStage()` directly so a new read cannot end itself.
+- There is no `git` binary in this environment, so C35 is uncommitted; no Chrome/Chromium or Node is installed, so browser verification uses headless Firefox.
+
+---
+
+### C36 — S-class reader redesign: "The Signal Room"
+
+**Goal:** replace the warm-editorial reader look with a distinctive, high-craft broadcast-observatory interface that strictly obeys the 60-30-10 colour rule, keeps every existing reader feature and JS hook intact, and stays legible in both themes and all eight languages.
+
+**Delivered**
+
+- **New stylesheet `assets/s-class.css`** (~3,160 lines) loaded right after `assets/styles.css`, so the reader is restyled without rewriting the legacy sheet. Legacy tokens (`--bg`, `--surface`, `--ink`, `--accent`, `--saffron`, `--green`, …) are remapped to the new `--sc-*` palette at `html[data-theme], html[data-theme][data-lang]` specificity, so existing components and language blocks pick up the new colours. Fonts are only declared on `:root`, leaving the existing Tamil `Noto Serif/Sans Tamil` overrides in `styles.css` in charge.
+- **Palette (60-30-10):**
+  - Dark theme — 60% dominant Void Navy `#05080f`; 30% Carbon Slate panels `#0c1322` / `#111c32` / `#182746`; 10% Volt Lime accent `#d7ff3f` with near-black accent ink `#0a1100`. Ink is warm ivory `#f5f2e9`.
+  - Light theme — 60% Bone Paper `#f4f0e6`; 30% Warm Linen panels `#fbf8f1` / `#e9e2d4` / `#ddd4c2`; 10% Vermilion accent `#ff4a1c` with dark accent ink `#140a06` (chosen for WCAG contrast on vermilion). Ink is `#101218`.
+  - Accent is reserved for primary CTAs, live signals, focus rings, active filters, playing states, and small editorial marks. Console surfaces (on-air portal, queue, closing card, player dock, settings popover) share fixed dark `--sc-console-*` tokens in both themes so they read as one continuous broadcast instrument.
+- **Signature visuals:**
+  - Fixed left **signal spine** on ≥1200px (`#spineFill` scroll-progress bar, `ON · SIGNAL` vertical label, mini equalizer that animates while speaking), alongside the existing grid/ambient page wash.
+  - **Hero:** outlined ghost "ON" watermark, accent-dot eyebrow pill, telemetry strip (`.hero-meta`), pill CTAs.
+  - **On-air portal:** rotating conic aurora, scanlines, grid stage behind the anchor/orb, accent-bar glass copy panel.
+  - **Ticker:** dark scanning ribbon with an accent LIVE pill.
+  - **Lead card:** masked gradient border with an accent flare, inset rounded media, ghost "01" index, accent kicker pill, accent Listen pill that flips to ink when playing.
+  - **Queue console:** dark glass panel with accent count badge and accent current-row marker.
+  - **Bento news grid:** every 5th card spans two columns as a horizontal story; CSS-counter ghost numbers; inset rounded media; accent playing outline.
+  - **Filters:** pill chips with accent active state.
+  - **Sources:** sticky intro, cards with giant ghost counts and an accent hover line.
+  - **Closing panel:** striped console card with giant outlined "ON" and an accent CTA.
+  - **Player dock:** dark glass with accent progress, squircle wave tile, accent play button with pulsing speaking ring; settings popover is dark-themed and sits above the dock (`.player-dock` keeps `overflow: visible`).
+- **Theme default:** `index.html` now starts with `data-theme="dark"` and theme-color `#05080f`; `app.js` defaults to `'dark'` when no `on.theme` is saved and updates the meta theme-color to `#05080f` / `#f4f0e6`. Theme toggle, persistence, and light theme are unchanged.
+- **Scroll state:** `app.js` gained `els.spineFill` and `updateScrollState()`, which toggles the header `is-scrolled` class and scales the spine fill by scroll progress (bound to scroll + resize, run once at start).
+- **Responsive + language:** dedicated overrides at 1180 / 1080 / 860 / 720 / 620 / 480 / 390px and a prefers-reduced-motion block inside `s-class.css`. Tamil-specific line-height/letter-spacing adjustments cover hero, lead, on-air, closing, and featured card titles. No new translatable copy was added — only decorative `ON`, `ON · SIGNAL`, and `01`.
+- **Bug fixes found while verifying:** ≤620px on-air card keeps `align-items: stretch` and the stage full-width (it had collapsed to 2px); desktop on-air card min-heights trimmed (548px / 1080: 520px, stage 290 / 272) so the English hero clears the fixed dock at 900px height; featured-card ghost number softened with title padding; ≤390px header/studio/lang controls compacted with `white-space: nowrap` so 320px stays on one row; `.hero { align-items: start }` so tall Tamil titles do not push the portal under the dock.
+
+**Verification**
+
+- Headless Firefox via Marionette (`/tmp/opencode/marionette.py`) against live `server.py` (`?static=1`) and a temporary same-origin iframe harness on port 8091 for true sub-500px CSS widths (Firefox clamps real window width to 500px).
+- Desktop 1440: dark and light (clicked `#themeBtn`) — no horizontal overflow, correct body/token/meta colours, lead/queue/grid/sources/closing/footer render properly, scroll spine `scaleY(0.369)` at 1600px and header `is-scrolled` toggles.
+- Interactions: source filter works (BBC World → 11 stories from 1 source, all restores); simulated playing state flips lead pill to ink, shows dock speaking ring, and accents the dock border; desktop settings popover `[869,133,1309,712]` sits above the dock (top 718) and hit-tests inside; theme toggle persists `on.theme`; language menu switches to Tamil with `Noto Serif Tamil` and localized copy.
+- Tablet 820: single-column hero, 2-column on-air grid (stage 281×236), vertical lead, full-width queue, 2-column news grid, no overflow.
+- Mobile harness: 390px and 320px no horizontal overflow; header fits (right edge 378 at 390, 308 at 320); 390 settings popover `[52,67,492,637]` is fully in view.
+- All eight languages (`en, ta, hi, te, ml, kn, bn, mr`) at 390px: no overflow, header right 378, stage 340×250; Tamil 1440 hero 92px / 390 hero 46.8px in `Noto Serif Tamil`; light and Malayalam 390 screenshots reviewed.
+- Server log: all assets 200, zero 404s.
+
+**Key files:** `assets/s-class.css` (new), `index.html`, `assets/app.js`, `README.md`, `DEVELOPMENT.md`
+
+**Notes**
+
+- Keep new reader overrides in `s-class.css` rather than editing `styles.css`; the legacy sheet remains the base and the two cascade in that order.
+- `assets/styles.css` was left unchanged.
+- There is no `git` binary in this environment, so C36 is uncommitted; no Chrome/Chromium or Node is installed, so browser verification uses headless Firefox. Sub-500px widths need the iframe harness because Firefox enforces a 500px minimum window width.
+
+### C37 — Production-readiness QA pass
+
+**Goal:** verify the reader end to end before a production push, fix any real bugs, and confirm accessibility, responsive behaviour, offline/error states, and server hygiene.
+
+**Fixed**
+
+- **Settings dialog accessibility (`index.html`, `assets/app.js`):** `#settingsBtn` now declares `aria-controls="playerSettings"`; the popover is a labelled `role="dialog"` (`#settingsHeading`); opening moves focus to `#closeSettingsBtn`; closing via the close button, outside click, or `Escape` returns focus to `#settingsBtn` when focus was inside; `Escape` closes the settings popover.
+- **24px tap targets (`assets/s-class.css`):** `.read-link` and `.footer-link` gained `min-height: 24px`; `.card-title a` gained `padding-block: 2px` (keeps the three-line clamp intact, no inline-block); `.ticker-refresh` is at least 24px square when the label collapses to its icon at ≤620px.
+- **WCAG AA text contrast (`assets/s-class.css`):** dark `--sc-muted-2` → `#838a9f` and light `--sc-muted-2` → `#675f53`; light `--sc-spine-ink` alpha 0.62; light `.hero-title em` uses `--sc-accent-deep`; `.listen-pill .card-duration` opacity 0.85; queue numbers/times and player kicker/timing use `--sc-console-muted` with `.timing-sep` at full opacity; filter chip counts at full opacity (active badge tint 8%); source card counts use `--sc-muted-2` with `--sc-accent-deep` hover; closing-card eyebrow uses 78% console ink over its accent glow; light-theme player dock opacity 96% so accent state text passes over Bone Paper. The 176–191 visible text nodes per theme (including the open settings popover) now all clear AA (4.5:1 normal, 3:1 large).
+
+**Verified**
+
+- Static checks: `py_compile` for `server.py` and tools; `bash -n` for shell scripts; valid `data/*.json`; `feeds.json` 8 languages; no duplicate ids, inline scripts/handlers, missing `alt`, unbalanced tags, or CSS `url()` refs.
+- Server/API: live `/api/news` returns articles for all 8 languages with full source counts; `/api/health` 200; invalid language 400; `OPTIONS /api/news` 204; missing path 404; CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, API CORS/no-store headers present.
+- Desktop E2E (174 checks): render, DOM/a11y audit, load more, filters, 8 languages via menu, theme toggle + reload persistence, settings position/focus/Escape/outside click, preferences, engine switch, fake-speech player flow (play/pause/resume/next/prev/auto-advance/card listen/speed/keyboard/stop), refresh, 3D anchor, scroll spine/header state, `?lang=` override, zero page console errors.
+- Static-mode E2E (33 checks): snapshot load/toast/status, all 8 languages, direct `?lang=ml`, geo cache fresh/expired and manual-language precedence, zero console errors.
+- Edge/offline E2E (27 checks): complete outage error state + retry + Hindi localization; offline fallback preview/toast/refresh/Tamil localization/static fallback; partial source outage status "7 of 8 feeds live", failed source card/chip/tooltip, empty-state filter, recovery.
+- Responsive E2E (284 checks): real Firefox widths 1440→500 and iframe-harness widths 480/414/390/375/360/320 with 844/667/568 heights — no horizontal overflow, header/hero/dock fit, grid/hero/lead breakpoints, settings popover scroll reachability, language menu fit, tap targets ≥24px, all 8 languages at 390 and 320, light theme at 390/320.
+- Contrast audit: 191 visible text nodes per theme → 0 below AA; `studio.html` loads with active anchor canvas, no overflow, no console issues.
+
+**Key files:** `assets/app.js`, `assets/s-class.css`, `index.html`, `DEVELOPMENT.md`
+
+**Notes**
+
+- Verification was headless Firefox + Marionette only; sub-500px widths use a temp same-origin iframe harness. No Chrome/Chromium, Node, or `git` is available here, so changes remain uncommitted.
+- Headless Firefox does not advance CSS transitions/animations without page activity; theme/chip colour checks freeze transitions before reading computed styles.
+
+### C38 — Selectable female/male anchor models
+
+**Goal:** add a female and a male 3D presenter and let operators switch between them without reloading; use the female avatar by default (matching the default female studio voice) and expose the choice in both the reader settings and the studio operator panel.
+
+**Added and changed**
+
+- **Anchor model registry and runtime swaps (`assets/anchor.js`):** replaced the single `assets/model.glb` URL with `DEFAULT_MODEL = 'female'` and `MODEL_URLS` (`assets/female_model.glb`, `assets/male_model.glb`). `mountAnchor({ model, fallbackModel })` accepts an initial selection and an optional fallback; the reader and studio pass `female` as the fallback when a saved/URL `male` model is requested. If an initial non-default model fails and a fallback is given, mount loads the fallback within the same renderer and reports the active model through `getModel()`; without a fallback it rejects and the caller keeps the orb/audio-only fallback. Exported `setModel(name)` swaps the live avatar and `getModel()` reports the active model, both also on the mounted API. Both GLBs share the same 73-joint skeleton and ARKit morph-target names (only female has extra `earring`/`haircut` nodes). A swap keeps the current avatar visible and animating while the next GLB loads, then atomically activates it: bones and morph entries are rebound, root x/y, scale, shadow, green-screen state, speech/action/gesture targets, and current morph weights are preserved. Old geometry, materials, and textures are disposed; stale requests are disposed via a request token; a failed load leaves the active model untouched. `setModel()` before readiness records a pending selection applied after the initial mount. The loading overlay is used only for the initial mount, not runtime swaps.
+- **Reader selector and persistence (`index.html`, `assets/app.js`, `assets/languages.js`):** the settings popover gained a localized **3D anchor** select (`#anchorModelSelect`) with **Female** / **Male** options. The choice is stored as `anchorModel` in `on.player.preferences.v1`, restored into `state.anchorModel`, passed to `mountAnchor({ model })`, and updated in place with `setModel()`. Fresh readers default to `female`. Runtime swaps await `setModel()` and are request-token guarded; a failed swap (or a failed saved/initial male model after falling back to female) reverts state, persisted preference, and the select to the active model and shows the localized `anchorModelFailed` toast. A selection made while the initial mount is still loading is remembered and reconciled once the anchor is ready, so the latest choice wins without leaving a stale select/preference. `applyLanguage()` keeps the label, option text, and failure toast localized via `anchorModel`, `voiceFemale` / `voiceMale`, and `anchorModelFailed`: en `3D anchor`, ta `3D வாசிப்பாளர்`, hi `3D एंकर`, te `3D యాంకర్`, ml `3D അവതാരകൻ`, kn `3D ಆಂಕರ್`, bn `3D অ্যাঙ্কর`, mr `3D अँकर`.
+- **Studio control and URL state (`studio.html`, `assets/studio.js`):** the **Presenter** section gained **Anchor model** (`#ctrlAnchorModel`, Female/Male). `state.anchorModel` defaults to `female`; URL key `anchorModel` is written only when `male`, restored on load (and passed to the initial `mountAnchor`), invalid values fall back to `female` and are stripped, and `resetLayout()` restores `female` and clears the parameter. Changing the select awaits `setModel()`, updates the URL, and reports `Anchor model: Female` / `Anchor model: Male`; a failed load reverts the control/URL to the active model and reports `Could not load that anchor model`. Swaps are request-token guarded, so rapid toggles settle on the last choice. Initial `anchorModel=male` with a missing male GLB falls back to female, clears the parameter, and reports `Male anchor model unavailable — using Female`; a selection made while the initial mount is loading is reconciled after mount and reverts on failure. Reset-layout swaps run with `announce: false` so neither success nor failure can overwrite `Layout reset`. The studio panel itself stays English by design.
+
+**Production-readiness QA fixes (2026-12-18):** fault-injection browser QA found and fixed three failure-path gaps before the production push: (1) the reader performed runtime swaps fire-and-forget, so a failed male load left the select/preference on `male` while the active anchor stayed female, and a reload then lost the anchor hook to the orb fallback; (2) selecting a model while a slow initial GLB was still loading left reader/studio select, preference/URL, or studio status claiming the failed model; (3) `studio.html?...&anchorModel=male` with the male GLB 404 left studio controls/URL on male while showing the audio-only fallback. The fixes await and token-guard every swap and initial reconciliation, revert persisted/UI state on failure, add the localized `anchorModelFailed` reader toast, and use the new initial-mount `fallbackModel: 'female'` path so a missing male GLB degrades to the female presenter instead of losing the 3D anchor.
+
+**Verified**
+
+- **Reader (headless Firefox 162 + Marionette, plain static server):** fresh load requested only `female_model.glb`, with `getModel()` and the select both `female`, canvas visible and loader hidden. Settings popover showed `3D anchor` with Female/Male options, and fit inside the desktop viewport and a 390×844 mobile iframe viewport; selecting male there persisted `anchorModel: 'male'`. Switching female↔male while speaking with a held `present`/`weigh` gesture preserved `speaking`, `gesture`, `rootX`, all 21 snapshot morphs, and arm direction continuity (LeftHand deltas 0.001–0.035, well under the 0.12 threshold). Preferences saved `anchorModel: 'male'`; reload requested only `male_model.glb` and opened with Male selected; `anchorModel: 'robot'` in storage fell back to female and loaded only `female_model.glb`. All eight language switches preserved the active male model and updated the label/options to the expected translations.
+- **Studio (same setup):** fresh load requested only `female_model.glb`; the Presenter select had Female/Male options and was visible/on-screen after pressing `C` and opening the Studio tab. Green screen, `shot=medium`, `modelSize=large`, and `modelAlign=right` survived female→male→female swaps while speech and the held `weigh` gesture continued (LeftHand delta 0.017–0.035). Selecting Male loaded `male_model.glb`, wrote `anchorModel=male`, showed `Anchor model: Male`, and coexisted with layout params. Rapid toggles settled on the final selection. **Reset layout** while on male asynchronously swapped back to female, cleared `anchorModel` and layout params, restored `body.dataset.modelSize = 'medium'`, `center` alignment, `wide` shot, and kept status `Layout reset` after a deliberately delayed 1.5 s swap. Fresh navigation with `anchorModel=male` requested only `male_model.glb`; `anchorModel=robot` fell back to female, loaded only `female_model.glb`, and stripped the param.
+- **Fault injection / races (`FaultServer` + headless Firefox):** with `male_model.glb` returning 404, a runtime reader switch stayed on female, reverted select/preference to `female`, kept speech/gesture with no console errors, and a subsequent reload loaded the 3D anchor on female. A stored male preference with male 404 requested `male_model.glb` once, fell back to `female_model.glb`, persisted female, and showed the localized toast. With `female_model.glb` delayed 2.5 s, selecting male during the initial load and then failing male settled on female with select/preference/status/URL consistent in both reader and studio. Studio runtime male 404 reverted select/URL/status to female; initial URL `anchorModel=male` with male 404 loaded female, cleared the param, and showed `Male anchor model unavailable — using Female`. Rapid toggles with a delayed male GLB settled on the last choice in both pages. When both GLBs 404, the reader kept the orb fallback cleanly and the studio reported `3D anchor unavailable — audio-only broadcast.` with no uncaught JS errors.
+- **Localization/mobile/live:** all eight `I18N` blocks contain non-empty `anchorModel`, `voiceFemale`, `voiceMale`, and `anchorModelFailed` values that match the rendered reader UI; Tamil failure showed the Tamil failure toast. The 390×844 iframe settings popover stayed inside the viewport with no horizontal overflow, its select was 328×42 px and reachable, and switching to male worked from inside the iframe. Live `server.py` served CSP/nosniff headers, `/api/health`, 80-article `/api/news?lang=en`, the reader with 9 rendered cards and hook refresh, and studio model switching with no late JS errors. Both `female_model.glb` (17,810,184 B) and `male_model.glb` (11,527,588 B) returned 200 `model/gltf-binary`; `model.glb` returned 404; scripts and HTML returned expected 200s on both static and live servers. The earlier `verify_studio_final.py` suite also passed unchanged.
+- **Verification artifacts (outside repo):** `/tmp/opencode/verify_faults.py` (11 fault/race scenarios), `/tmp/opencode/verify_full_qa.py` (static/live/language/mobile/live API checks), `/tmp/opencode/verify_studio_final.py` (unchanged studio suite), and `/tmp/opencode/studio-controls-presenter.png` (live-start panel capture).
+
+**Key files:** `assets/anchor.js`, `assets/app.js`, `assets/studio.js`, `assets/languages.js`, `index.html`, `studio.html`, `assets/female_model.glb`, `assets/male_model.glb`, `DEVELOPMENT.md`
+
+**Notes**
+
+- `assets/model.glb` was removed; the two replacements are `assets/female_model.glb` (17,810,184 bytes, ~17.8 MB) and `assets/male_model.glb` (11,527,588 bytes, ~11.5 MB). Their redistribution rights remain separate from the code licence.
+- There is no `git` binary, Node, Chrome/Chromium, or real voice environment here, so changes remain uncommitted and verification is limited to headless Firefox in static mode. Real audio/TTS, OBS capture, and physical mobile devices were not re-tested in this checkpoint.
+
+---
+
 ## 4. Architecture
 
 ### 4.1 High-level shape
@@ -1455,9 +1636,19 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
          │ lazy import                                        │ lazy import
          ▼                                                    ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│                          assets/anchor.js                             │
-│  three.js 0.170.0 + GLTFLoader (CDN)  →  assets/model.glb (local)    │
-│  lip sync · gestures · locomotion · shots · debug API                 │
+│                          assets/anchor.js                            │
+│  three.js + GLTFLoader (CDN) → assets/female_model.glb (default)     │
+│                                assets/male_model.glb (optional)      │
+│  lip sync · gestures · locomotion · shots · model swaps · debug API  │
+└──────────────────────────────────────────────────────────────────────┘
+
+         │ default speech (lazy import + worker)
+         ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│  assets/neural-tts.js  →  Worker(assets/tts-worker.js)                │
+│  Ninada (CDN latest + vendored) + ONNX Runtime WASM                   │
+│  models: huggingface.co/gnumanth/ninada (cached per language/tier)    │
+│  device voice fallback: speechSynthesis                               │
 └──────────────────────────────────────────────────────────────────────┘
 
 Live mode only:
@@ -1469,9 +1660,9 @@ browser → server.py → feeds.json → publisher RSS
 
 | Mode | Trigger | News source | Speech | Use |
 | --- | --- | --- | --- | --- |
-| Live | `python3 server.py` | `/api/news` | `speechSynthesis` | Local development, self-hosting |
-| Static | GitHub Pages, `?static=1`, `file:` | `data/news-<lang>.json` → fallback | `speechSynthesis` | Public deployment |
-| Silent | No voices or speech failure | Same as above | None, visual only | Headless or restricted browsers |
+| Live | `python3 server.py` | `/api/news` | Studio voice; device fallback | Local development, self-hosting |
+| Static | GitHub Pages, `?static=1`, `file:` | `data/news-<lang>.json` → fallback | Studio voice; device fallback | Public deployment |
+| Silent | No engine and no voices, or speech failure | Same as above | None, visual only | Headless or restricted browsers |
 | Offline anchor | CDN/WebGL/model failure | Same as above | Still works | Low-end devices, blocked CDNs |
 
 ### 4.3 File responsibilities
@@ -1485,10 +1676,14 @@ browser → server.py → feeds.json → publisher RSS
 | `assets/anchor.js` | 3D presenter | Model load, lip sync, gestures, actions, shots, public API |
 | `assets/languages.js` | Registry + translations | Eight language entries, eight full `I18N` blocks, order |
 | `assets/speech-text.js` | Speech text segmentation | Sentence/abbreviation-aware splitting shared by the reader and studio |
-| `assets/offline-tts.js` | Neural fallback voice | Transformers.js + MMS checkpoints |
+| `assets/neural-tts.js` | Studio-voice bridge | Worker lifecycle, `AudioContext` scheduling, progress/ready/clause callbacks, bounded resume |
+| `assets/tts-worker.js` | Speech worker | Ninada loader (CDN + vendored), ORT setup, CacheStorage model download, Klatt fallback, PCM streaming |
+| `assets/vendor/ninada/` | Vendored speech engine | Ninada 5.1.2 module, ONNX Runtime WASM, licence and provenance note |
 | `assets/styles.css` | Start-page design system | Themes, layout, player, anchor stage, responsive rules |
+| `assets/s-class.css` | "The Signal Room" S-class reader skin | Loaded after `styles.css`; 60-30-10 `--sc-*` tokens, console panels, spine, bento grid, responsive + language overrides |
 | `assets/studio.css` | Broadcast styling | Scenes, wall screen, overlays, feature layers, templates/subtitle styles, green/bare modes, safe margins |
-| `assets/model.glb` | Avatar asset | ARKit blendshapes, 73 joints, no clips |
+| `assets/female_model.glb` | Default avatar asset | ARKit blendshapes, 73 joints, no clips; extra `earring`/`haircut` nodes |
+| `assets/male_model.glb` | Optional male avatar asset | ARKit blendshapes, 73 joints, no clips; shared skeleton names |
 | `assets/favicon.svg` | Brand mark | Also used in README |
 | `server.py` | Live server | Static files, RSS fetch/normalise/cache, health, CSP |
 | `feeds.json` | Source configuration | Per-language feed lists and accents |
@@ -1646,7 +1841,7 @@ The main app paginates at 9 stories per page. The studio uses up to 60 stories f
 | --- | --- |
 | `on.lang` | Last selected language |
 | `on.theme` | `light` or `dark` |
-| `on.player.preferences.v1` | Per-language rate, voice URI, engine, and `autoNext` |
+| `on.player.preferences.v1` | Per-language rate, voice URI, engine, `neuralVoice`, `anchorModel` (`female`/`male`), and `autoNext` |
 | `on.anchor.autostart` (sessionStorage) | Ensures the anchor autostart is attempted once per tab |
 
 `readStorage` and `writeStorage` are defensive: private mode or disabled storage must not break the page.
@@ -1664,18 +1859,28 @@ The main app paginates at 9 stories per page. The studio uses up to 60 stories f
 articleSpeechText(article)
   → splitSpeechChunks() → ONSpeechText.splitChunks() at sentence boundaries,
     per-language limit (about 115–176 characters / 12 seconds)
-  → for each chunk:
-       SpeechSynthesisUtterance
-       voice = best match for language
-       anchor.startChunk({ text, lang, rate })
-       onboundary → anchor.syncChar(charIndex)
-       onend → anchor.finishChunk(); next chunk
-       onerror → retry once, then warn or fall back
-  → after the last chunk: mark progress complete and auto-advance if enabled
+
+  default (Ninada):
+    speakNeuralArticle()
+      → import assets/neural-tts.js → Worker assets/tts-worker.js
+      → download/cache the language model (progress callbacks)
+      → speak the remaining text as one streamed job
+      → onStart → anchor.startChunk({ text, lang, rate })
+      → onClause → map clause index onto chunk index → anchor.finishChunk/startChunk
+      → finish → anchor.finishChunk(); mark progress; auto-advance
+
+  device fallback (speechSynthesis):
+    for each chunk:
+      SpeechSynthesisUtterance
+      voice = best match for language
+      anchor.startChunk({ text, lang, rate })
+      onboundary → anchor.syncChar(charIndex)
+      onend → anchor.finishChunk(); next chunk
+      onerror → retry once, then warn or fall back
 ```
 
-- Progress is character-based, so it stays meaningful across chunks.
-- The offline engine path uses `audio.currentTime / audio.duration` instead.
+- Progress is character-based, so it stays meaningful across chunks. Ninada streams clauses, which are mapped back onto the sentence chunks.
+- The device path is entered by **Use device voice**, a device-voice pick, or `?engine=system`; a Ninada failure also falls through to it.
 - The anchor receives the same chunk text, so its mouth timeline matches the speech rather than approximating from the whole story.
 
 ### 6.4 Autoplay and recovery
@@ -1697,16 +1902,18 @@ articleSpeechText(article)
 ### 7.1 Lifecycle
 
 ```text
-mountAnchor()
-  → create renderer, scene, camera, lights
-  → load model.glb with GLTFLoader
-  → collect bones and morph targets
+mountAnchor({ model = 'female', fallbackModel = '' })
+  → create renderer, scene, camera, lights, environment
+  → load assets/<model>_model.glb with GLTFLoader (default female)
+  → build rig (bones + morph entries), record rest pose, curl fingers, base morphs
   → set ready, hide loader, show canvas
   → start render loop
   → resolve public API
 ```
 
-If any step fails, `mountAnchor()` rejects, the loader is hidden, and the orb fallback remains.
+If the initial model fails and `fallbackModel` names another known model (the reader and studio pass `'female'` when `model` is `'male'`), mount loads that fallback in the same renderer and continues; callers compare `getModel()` with their requested model to detect the fallback and revert their controls/preferences. If no fallback succeeds (or none was given), `mountAnchor()` rejects, the loader is hidden, and the orb/audio-only fallback remains.
+
+At runtime, `setModel('male' | 'female')` loads the target GLB while the current avatar keeps rendering, then activates the new rig in one step and disposes the old geometry, materials, and textures. Root x/y, scale, shadow/green-screen state, speech and action/gesture targets, and current morph weights carry over. A per-request token disposes stale loads if the selection changes again; a failed load keeps the active model. `getModel()` reports the active model, and calls made before readiness queue a pending selection. Model paths live in `MODEL_URLS` in `assets/anchor.js`; the studio and reader pass the selected key to `mountAnchor({ model, fallbackModel })` so an unavailable non-default initial model can fall back to female.
 
 ### 7.2 Bone groups
 
@@ -1753,9 +1960,12 @@ If any step fails, `mountAnchor()` rejects, the loader is hidden, and the orb fa
 ### 7.6 Public API
 
 ```js
-const anchor = await mountAnchor();
+const anchor = await mountAnchor({ model: 'female' }); // or 'male'; default female
+const fallback = await mountAnchor({ model: 'male', fallbackModel: 'female' }); // falls back to female if male fails
 
 anchor.playAction('sporty');
+anchor.setModel('male');        // async swap; resolves true when active, false on failure
+anchor.getModel();              // 'female' | 'male'
 anchor.setShot('wide');          // close | medium | wide
 anchor.setStudioMode(true);
 anchor.setAutoActions(true);
@@ -1767,6 +1977,8 @@ anchor.setLanguage('ta');
 anchor.showCta(false);
 anchor.isReady();
 ```
+
+`setModel` is safe to call before `mountAnchor`/readiness (it records the pending choice); after mount it resolves `true` only when the requested model becomes active, `false` on failure, and stale requests resolve `false` without replacing the newer selection.
 
 Speech hooks:
 
@@ -1803,6 +2015,7 @@ window.__onAnchor.release();          // release it
 - **Procedural only.** The model has no clips; do not call `AnimationMixer` unless a future model ships clips.
 - **Shadow follows the root**, and must hide in green-screen mode.
 - **Reduced motion is respected** without removing all expression.
+- **Model swaps are atomic.** Keep the old model rendering until the replacement loads; never show the loading overlay during a runtime swap, and preserve placement, speech/gesture targets, and morph weights. Dispose stale or replaced geometry, materials, and textures.
 
 ---
 
@@ -1834,7 +2047,7 @@ init()
   → bindEvents()
   → syncUrl()
   → if looks=1 and look≠none: applyLook(look)
-  → mountAnchor()                (async, not blocking)
+  → mountAnchor({ model: state.anchorModel, fallbackModel: state.anchorModel === 'male' ? 'female' : '' })  (async, not blocking)
   → refreshVoices()              (starts immediately, concurrent with loadNews)
   → loadNews()
   → await refreshVoices()
@@ -1850,6 +2063,7 @@ Important fields in `state`:
 - `lang`, `shot`, `green`, `bare`, `images`, `autoActions`, `autoAdvance`, `allowControls`, `rate`, `music`.
 - `showAnchor`, `showCards`, `showScreen` for the compositing layers.
 - `musicVolume`, `speechVolume` for the independent audio mix.
+- `anchorModel` (`female` default or `male`) for the mounted 3D presenter.
 - `modelSize`, `modelAlign`, `modelLevel`, `cardSize`, `cardAlign`, `cardLevel`.
 - `modelX`, `modelY`, `modelScale`, `cardX`, `cardY`, `cardScale`, `screenX`, `screenY`, `screenScale`, `nextX`, `nextY`, `nextScale`, `subtitleX`, `subtitleY`, `subtitleScale`, `tickerX`, `tickerY`, `tickerScale`, `topbarX`, `topbarY`, `topbarScale`, `watermarkX`, `watermarkY`, and `watermarkScale` for free placement, plus `arranging`, `arrangeTarget`, and `guides`.
 - `features` (one boolean per `FEATURE_KEYS` entry), `duckVolume`, `ducking`, `breaking`, `overrideSpeaking`, `overrideSpoken`, `overrideHeadline`, `overrideSource`, `overrideSummary`, `overrideTicker`, `overrideTopics`, `activeTopicId`, `brandName`, `brandTag`, `brandAccent`, `brandLogo`, `watermarkText`, `tickerSpeed`, `storyHold`, `template`, `subtitleStyle`, `look`, `qrText`, `qrNote`, `qrImage`, `sponsorText`, `sponsorImage`, `sponsorEvery`, `sponsorDuration`, `sponsorCount`, `sponsorActive`, `offlineTitle`, `offlineText`, and `offlineActive`.
@@ -1863,17 +2077,29 @@ Important fields in `state`:
 
 ### 8.4 Controls
 
-The panel has a fixed header (`ctrlHead`, `ctrlClose`) and a scroll body
-(`ctrlScroll`) grouped into these sections:
+The panel has a fixed header (`ctrlHead`, `ctrlClose`), a tab bar
+(`ctrlTabBroadcast`, `ctrlTabVoice`, `ctrlTabStudio`, `ctrlTabOverride`), and a
+single scroll body (`ctrlScroll`) whose visible pane is chosen by
+`setControlTab()`. Each pane is a `.ctrl-pane` that disappears with `hidden`;
+the tab bar wraps on narrow screens. **Broadcast** is active on load. The panes
+group these sections:
+
+**Broadcast**
+
+- **Channel & language:** language, shot, scene, and green screen. This is the
+  first thing an operator sees.
+
+**Voice & audio**
+
+- **Voice & audio:** studio/device voice, speech pace, speech/music volume,
+  **Test voice**, and background music.
+
+**Studio**
 
 - **Quick presets:** Full studio, Graphics only, Presenter only, Green key,
   Green + screen, and Reset layout.
-- **Features:** twelve enable/disable checkboxes, one per optional capability.
-- **Manual override:** on-air switch, headline/source/summary/ticker fields,
-  **Push override**, and **Clear**.
-- **Override desk** (separate tab): topic cards with headline/source/summary/
-  ticker, image/video file or URL fields, per-topic **Full screen + audio**,
-  plus **On air**, **Previous**, **Next**, reorder, and remove controls.
+- **Features:** eleven enable/disable checkboxes, one per optional capability.
+  The Override desk enables its own runtime flag when a card goes on air.
 - **Story rundown & timing:** ticker-speed slider, global story hold, and the
   live rundown rows. Each row has a hold field plus move-up/down, pin, and
   remove controls.
@@ -1885,11 +2111,8 @@ The panel has a fixed header (`ctrlHead`, `ctrlClose`) and a scroll body
   **Show sponsor**.
 - **Offline card:** title, message, and **Show card**.
 - **Look presets:** current/breaking/minimal/branded looks.
-- **Broadcast:** language, shot, scene, and green screen.
-- **Voice & audio:** voice, speech pace, speech/music volume, **Test voice**, and
-  background music.
-- **Presenter:** model size, alignment, height, and the anchor/subtitles layer
-  toggle.
+- **Presenter:** anchor model (Female/Male), model size, alignment, height, and
+  the anchor/subtitles layer toggle.
 - **Story graphics:** card size, alignment, height, and the cards/next,
   image-screen, and wall-screen-photo toggles.
 - **Arrange:** **Arrange on stage**, **Reset placement**, **Copy studio link**,
@@ -1900,10 +2123,26 @@ The panel has a fixed header (`ctrlHead`, `ctrlClose`) and a scroll body
   point left, present, weigh, explain, chop, sporty, stretch, walk in, walk out,
   run in, run out), auto-actions, auto-advance, pause/play, next story, and hide.
 
+**Override desk**
+
+- **Override desk:** topic cards with headline/source/summary/ticker,
+  image/video file or URL fields, per-topic **Full screen + audio**, plus
+  **On air**, **Previous**, **Next**, reorder, and remove controls. This is the
+  only override surface; the legacy single-banner fields are gone.
+
 `applyGreenState()` and `setGreenScreen()` keep the green checkbox, `G` shortcut,
 body class, and anchor API in sync. `applyVisibility()` owns the three layer
 classes and checkbox state. `applyPreset()` changes only the layer/backdrop
-fields, while `resetLayout()` restores the framing, card, and placement defaults.
+fields, while `resetLayout()` restores the framing, card, placement defaults,
+and the default female anchor model (async swap announcements suppressed so
+the `Layout reset` status remains). Changing `#ctrlAnchorModel` awaits
+`setAnchorModel()`, which updates state/URL immediately, swaps via
+`anchor.setModel()`, reports `Anchor model: Female`/`Male`, or reverts to the
+active model with an error status if the GLB fails to load. A selection made
+while the initial anchor mount is still loading is reconciled after mount with
+the same token-guarded path. If initial `anchorModel=male` cannot load, mount
+falls back to female, clears the URL parameter, and reports `Male anchor model
+unavailable — using Female`.
 
 `applyLayout()` mirrors the six preset fields to `body.dataset`, then calls
 `applyPlacement()` for the free offsets. `applyChrome()` also writes
@@ -1912,8 +2151,9 @@ JS never touches canvas, card, or backdrop geometry directly. Placement is
 written as body CSS variables (`--<target>-dx`, `--<target>-dy`,
 `--<target>-zoom` for presenter, card, screen, next, subtitle, ticker, top bar,
 and watermark) layered over the preset variables. `syncUrl()` writes a preset
-parameter only when it differs from its default; the defaults are `medium`,
-`center`, `normal`, `standard`, `left`, `normal`. Placement defaults are all
+parameter only when it differs from its default; the defaults are `female`,
+`medium`, `center`, `normal`, `standard`, `left`, `normal`. Invalid
+`anchorModel` values fall back to `female` and are stripped. Placement defaults are all
 zero except the eight scale multipliers, which default to `1`. `scene` is
 written only when it is not `newsroom`.
 
@@ -1969,16 +2209,31 @@ Lifecycle hooks:
   clear `sponsorTimer` and hide the card.
 - **Override:** `setBreaking(true)` cancels the story speech and timers, hides
   subtitles, fills the banner/lower third, sets `obreak=1`, and calls
-  `speakOverride()` to read the localized cue plus the active topic (or
-  `ohead`/`osummary`) with the active voice. `finishOverrideSpeech()` ends the
-  read without advancing and schedules the topic's one enlarged media moment;
-  `state.overrideSpeaking` routes chunks there instead of `finishStory()`.
+  `speakOverride()` to read the localized cue plus the active topic with the
+  active voice. `showTopicMediaStage()` shows the topic's media,
+  `finishOverrideSpeech()` ends the read and schedules the topic's one enlarged
+  media moment, and `state.overrideSpeaking` routes chunks there instead of
+  `finishStory()`. Calling `setBreaking(true)` again re-reads edited copy.
   Pausing keeps the chunk index and Play re-speaks it, or freezes/resumes the
   photo hold or video once the read is done. `setBreaking(false)` clears the
   timers and media stage, rebuilds the normal ticker, and re-renders or
   re-speaks the current story; when paused it calls `prepareStorySpeech()` so
-  Play starts from the top. A second Push re-reads edited copy, and
-  `switchLanguage()` re-reads the override with the new channel voice.
+  Play starts from the top. It accepts `{ resume, status }`: a manual clear
+  re-reads the interrupted story, while the automatic hand-back passes
+  `resume: false` and lets `nextStory()` advance.
+- **Automatic return:** `finishOverrideSpeech()` calls
+  `scheduleOverrideReturn()`, which marks `state.overrideReturnPending`. With
+  media, `finishMediaStage()` runs when the stage closes (photo timer, video
+  `onended`, error, or Close/`Esc`) and calls `maybeResumeAfterOverride()`;
+  without media a 1800 ms fallback timer does. The return clears the override
+  and advances only when `state.autoAdvance`, `state.started`, and
+  `!state.paused` all hold. Re-reading, a manual clear, disabling the feature,
+  turning Auto advance off, and starting any new read all call
+  `cancelOverrideReturn()`.
+- **Operator tabs:** `setControlTab(name)` shows one `.ctrl-pane` and marks its
+  `ctrlTab*` button selected; **Broadcast** is the default. The tab bar wraps
+  at narrow widths and the pane sections keep the original responsive grid via
+  `display: contents`.
 - **Override desk:** `activateTopic()` / `stepTopic()` swap the active card
   without touching the rundown, `renderTopicScreen()` gives the wall screen the
   topic's video or image, and `refreshActiveTopic()` re-reads a card whose
@@ -2024,13 +2279,14 @@ rundown order/holds are intentionally not serialized.
 | --- | --- |
 | No `/api/news` | Falls back to snapshot, then offline briefing |
 | No snapshot | Uses fallback, shows source as offline |
-| No voices | Runs a silent visual bulletin and still advances |
-| Speech blocked | Shows status, keeps overlays moving |
-| Voice error mid-story | Retries that chunk once with the browser default voice, then continues silently |
+| No engine and no voices | Runs a silent visual bulletin and still advances |
+| Speech blocked | Names the blocked state, keeps overlays moving, and retries on the next click/Play |
+| Voice error mid-story | Ninada falls back to its Klatt synth, then to the device voice, then continues silently |
+| Neural model download fails | Worker uses the Klatt synth or the device voice; status names the fallback |
 | Slow or failed news fetch on language switch | Voice picker still updates first; news then falls back to snapshot/offline |
 | Feed failure with `offline=1` | Shows the configured technical-difficulty card; clears when a usable list loads |
 | Override has no headline/summary | Banner stays as a silent graphic; no empty utterance is queued |
-| No installed voice for the channel | Override banner still shows; the broadcast runs silently and the status line explains why |
+| No installed voice for the channel | Only affects a device-voice channel: the studio voice needs no system voice, so the studio URL keeps working; on a device-voice channel the broadcast runs silently and the status line explains why |
 | Speech engine stalls during override | The normal watchdog/estimated-duration stop ends the read without advancing the story |
 | Photo mode image missing, unsafe, or `images=0` | Full-bleed layer falls back to the scene gradient; no broken image |
 | Brand or sponsor image missing/unsafe | Hides the image and keeps the mark/text fallback |
@@ -2061,11 +2317,12 @@ PORT=8080 HOST=0.0.0.0 python3 server.py
 
 The server sets a Content-Security-Policy for pages that allows:
 
-- `script-src` with `'wasm-unsafe-eval'` and `cdn.jsdelivr.net`.
-- `connect-src` with Hugging Face hosts and `blob:`.
-- `media-src` with `blob:`.
+- `script-src` with `'wasm-unsafe-eval'` and `cdn.jsdelivr.net` (Ninada engine and the anchor's three.js).
+- `connect-src` with `cdn.jsdelivr.net`, `data.jsdelivr.com`, Hugging Face hosts, `blob:`, and `ipwho.is`.
+- `worker-src` with `'self'` and `blob:` for the speech worker.
+- `media-src` with `blob:` and `https:`.
 
-The `blob:` allowance is required by both the offline voice and `GLTFLoader` (embedded textures).
+The `blob:` allowance is required by the studio voice and `GLTFLoader` (embedded textures). `'wasm-unsafe-eval'` is required by both ONNX Runtime and three.js. The vendored runtime also needs `assets/vendor/ninada/ort/*.wasm` served as `application/wasm`.
 
 If you put `server.py` behind a reverse proxy, preserve these headers or update them deliberately. GitHub Pages sets no CSP, so the same page may behave differently locally and in production when a CDN is blocked.
 
@@ -2073,9 +2330,9 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 
 `STREAMING.md` is the detailed guide. The short version:
 
-- **OBS on a desktop:** open `studio.html` in a real browser, capture the window, capture desktop audio, and send it to YouTube RTMP. Do **not** use an OBS Browser source for speech; CEF generally has no `speechSynthesis`.
-- **Oracle Cloud / headless Linux:** run Xvfb, a PulseAudio null sink, Chromium in kiosk mode, and ffmpeg. `tools/stream.sh` wires this together.
-- **Audio quality:** browser TTS is free but depends on installed voices. `espeak-ng` is robotic. For a permanent channel, use cloud neural TTS or pre-rendered audio.
+- **OBS on a desktop:** open `studio.html` in a real browser, capture the window, capture desktop audio, and send it to YouTube RTMP. A real window is still preferred over an OBS Browser source because CEF throttles workers and blocks autoplay audio.
+- **Oracle Cloud / headless Linux:** run Xvfb, a PulseAudio null sink, Chromium in kiosk mode, and ffmpeg. `tools/stream.sh` wires this together. The studio voice needs no system speech packages.
+- **Audio quality:** the default studio voice is a 24 kHz neural model that works on any modern browser. The device voice is free but depends on installed voices, and `espeak-ng` is robotic. For maximum expressiveness, use a licensed cloud neural voice or pre-rendered audio.
 - **Secrets:** never commit an RTMP stream key.
 
 ### 9.4 Privacy and attribution
@@ -2092,9 +2349,9 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 | # | Decision | Rationale | Alternatives considered | Consequence |
 | --- | --- | --- | --- | --- |
 | D1 | No build step, no npm | Anyone can serve the folder with Python; long-term maintainability | Vite/React, Next.js | Manual DOM code; no component framework |
-| D2 | `speechSynthesis` first | Free, zero download, native language packs, works on major platforms | Cloud TTS, espeak-ng WASM, pre-rendered audio | Quality depends on the device; Linux Chromium needs a flag |
-| D3 | No espeak-ng WASM | Robotic voice undermines a news broadcast | Bundled espeak | Linux without voices uses the optional neural model or silent mode |
-| D4 | Optional MMS neural voice | Natural offline fallback for unsupported devices | Always-on neural, cloud proxy | 38 MB per language, CC-BY-NC licence, slow first load |
+| D2 | Ninada studio voice first | Natural 24 kHz voice on every modern browser, no OS voice needed, covers all eight channels | Device `speechSynthesis`, cloud proxy, pre-rendered audio | First play downloads 22–28 MB per language; needs WASM and a gesture |
+| D3 | No espeak-ng WASM | Robotic voice undermines a news broadcast | Bundled espeak | Linux without voices uses the studio model or silent mode |
+| D4 | Vendored engine with CDN auto-update | Never depends on a CDN being reachable, yet still picks up fixes | CDN-only, pinned vendored copy | Larger repository; version skew resolved at runtime |
 | D5 | Static snapshots + Actions | Free hosting, no server to maintain, no visitor-to-publisher traffic | Realtime proxy, serverless function | Up to ~30+ minutes of latency; workflow can be delayed |
 | D6 | Server-side RSS normalisation | Consistent schema, deduplication, source health, CORS avoidance | Client-side RSS parsing | Live mode needs Python; static mode needs the snapshot job |
 | D7 | Eight separate channels | Editorial clarity and correct voices/feeds per language | One mixed feed | More configuration and translation work |
@@ -2111,6 +2368,7 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 | D18 | Keep fallback briefings committed | The UI must be demonstrable offline | Generate on demand only | Repository size grows; fallback data can go stale |
 | D19 | Per-language speech baseline and chunk size | Indic voices clip and rush at English pace; clarity mattered more than one global speed | Keep one rate, bundle espeak WASM | Two pace concepts (operator multiplier × language baseline); English unchanged |
 | D20 | Voice preference in `localStorage`, pace in the URL | A voice URI is device-specific and would pollute a shareable studio URL; pace is a directable operator choice | Put both in the URL, put both in storage | The same URL can sound different on another machine; voice choices are per browser profile |
+| D21 | Ninada models from Hugging Face, cached in CacheStorage | Keeps the repository small and the voices current; one model per language and tier | Bundle every model, proxy them | Needs network on first play per language; CC-BY-4.0 attribution; cache can be cleared |
 
 ---
 
@@ -2118,20 +2376,18 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 
 ### 11.1 Speech
 
-- Voice quality and availability are controlled by the OS and browser, not the site.
-- Chromium on Linux needs `--enable-speech-dispatcher`; this cannot be fixed from JavaScript.
-- Headless Chromium commonly reports zero voices.
-- Some engines stop long utterances; chunking mitigates but does not eliminate this.
-- `boundary` events are inconsistent across engines, so lip sync can drift slightly.
-- The offline neural voice is single-threaded on GitHub Pages (no COOP/COEP), so first playback can be slow.
-- Telugu, Malayalam, and Marathi have no compatible offline checkpoint yet.
-- MMS checkpoints are non-commercial (CC-BY-NC 4.0).
-- The per-language baseline and shorter Tamil chunks improve cadence, but they cannot make espeak-ng sound neural. Voice quality still depends on which engines the OS exposes.
-- Voice preferences are saved per browser profile. A saved `voiceURI` may not exist on another machine, in which case the studio falls back to the best-scored local voice.
+- The default studio voice is single-threaded on static hosts (no COOP/COEP), so the mobile model runs a few times slower than real time on low-end CPUs; the studio tier is slower still.
+- First play in a language downloads its model (about 22–28 MB). It is cached, but private windows and cleared storage download again.
+- Threads would speed inference up, but they need page-level COOP/COEP headers that GitHub Pages cannot set; a same-origin COI iframe was tried and did not become cross-origin isolated.
+- If the engine module, the runtime, or the model cannot load, quality drops to Ninada's Klatt synth and then to the device voice.
+- The device voice still depends on the OS and browser. Chromium on Linux needs `--enable-speech-dispatcher`; headless Chromium commonly reports zero voices.
+- Device `boundary` events are inconsistent, so the device-voice path's lip sync can drift slightly; the studio-voice path resyncs per sentence.
+- The per-language baseline and shorter Tamil chunks improve device-voice cadence, but they cannot make espeak-ng sound neural. Voice quality still depends on which engines the OS exposes.
+- Voice preferences are saved per browser profile. A saved device `voiceURI` may not exist on another machine, in which case the studio falls back to the best-scored local voice; the studio voice choice is portable.
 
 ### 11.2 3D anchor
 
-- The model is 11.5 MB with 15 textures; mobile and cloud VMs pay a loading cost.
+- The default female model is 17,810,184 bytes (~17.8 MB) and the optional male model is 11,527,588 bytes (~11.5 MB); each has 15 textures, so mobile and cloud VMs pay a loading cost. A reader or studio loads only the selected model first; switching downloads the other one on demand and keeps both cached by the browser.
 - There are no animation clips, so locomotion is procedural and can show foot sliding.
 - Finger bones exist but use only a basic curl; hand poses are not fully authored.
 - Facial expression range is limited to smile, brow, blink, and eye movement.
@@ -2240,7 +2496,7 @@ Confirm:
 5. Confirm the story card shows the complete headline: no ellipsis, and `scrollHeight === clientHeight` on `#ltHeadline`.
 6. Confirm the ticker shows headline text immediately and scrolls; check it again with reduced motion enabled.
 7. Confirm the operator panel is click-only: move the mouse over the studio and it must stay hidden; click the studio and it opens; click a control and it stays open; click the studio again, click outside it, or press `H` and it closes; `C` opens it again.
-8. With the panel open, try every model size/alignment/height and card size/alignment/height combination. Watch that the card stays above the ticker and inside the frame.
+8. With the panel open, try every anchor model (Female/Male), model size/alignment/height, and card size/alignment/height combination. Switching model while speaking must keep the speech, pose/gesture, and placement; Reset layout must return to Female with status `Layout reset`. Watch that the card stays above the ticker and inside the frame.
 9. Switch through all six scenes. Confirm the room, practical lights, floor, wall grid, and screen glow change, and that a non-default scene is written to `?scene=` and restored on reload.
 10. Confirm the wall screen shows the article photo when one exists. Check `object-fit` is `contain` and the photo keeps its natural aspect ratio; use a portrait or square image and confirm dark letterbox bars rather than a crop. Confirm the fallback is hidden while the photo is visible.
 11. Confirm the wall screen falls back to the branded ON panel on a broken URL, and switches to that fallback with **Wall screen photos** or `?images=0`. Confirm the lower-third itself has no photo.
@@ -2332,7 +2588,7 @@ Three files cooperate.
 
 No changes are needed in `server.py`, the workflow, or the language menus; they are registry-driven.
 
-**Optional offline voice:** add an entry to `OFFLINE_VOICES` in `assets/offline-tts.js` only if a Transformers.js-compatible quantised MMS checkpoint exists. Document the licence.
+**Studio voice:** the engine is registry-driven by language. To add a channel, confirm Ninada publishes a model under `https://huggingface.co/gnumanth/ninada/tree/main/onnx` (`{lang}.onnx`, `{lang}_female.onnx`, plus the `onnx_mobile/` variants), then add the code to `ON_LANGUAGES` and `ON_LANGUAGE_ORDER`. `assets/tts-worker.js` derives the model key from the language code, so no per-language code is needed. If no model exists, the channel still speaks through the device voice and the Klatt fallback. Keep the CC-BY-4.0 attribution.
 
 ### 13.2 Add an RSS source
 
@@ -2413,9 +2669,10 @@ profile: { height: 1.6, width: 1.4, cameraY: 1.45, lookY: 1.2 },
 1. Export a humanoid GLB with the same or compatible bone names (`Hips`, `Spine`, `LeftArm`, `LeftUpLeg`, and so on).
 2. Include ARKit blendshapes if you want the existing lip sync and expressions to work.
 3. Keep the file small: apply Draco/meshopt and resize textures.
-4. Replace `assets/model.glb`.
-5. Run `?anchorDebug=1` and check `snapshot().arms`, `legs`, `morphs`, and `screen`.
-6. Adjust `SHOTS` and `BASE_DIRS` if the proportions differ.
+4. Replace `assets/female_model.glb` and/or `assets/male_model.glb` (keep both sharing the same skeleton and blendshape names), or update `MODEL_URLS` and `DEFAULT_MODEL` in `assets/anchor.js` if the paths change.
+5. Run `?anchorDebug=1` and check `snapshot().arms`, `legs`, `morphs`, and `screen`; verify `setModel()` swaps in both directions on reader and studio and preserves speech/gesture state.
+6. Check the reader settings **3D anchor** select and the studio **Presenter → Anchor model** select still load the expected model, including `?anchorModel=male` and `?anchorModel=female` on `studio.html`.
+7. Adjust `SHOTS` and `BASE_DIRS` if the proportions differ.
 
 If the new model ships animation clips, you can add an `AnimationMixer`, but keep procedural lip sync, gestures, and shots. Do not assume clips exist.
 
@@ -2490,7 +2747,7 @@ Keep browser tests tolerant of zero voices; assert layout and state transitions,
 ### 15.1 Code style
 
 - Vanilla JavaScript, no framework, no bundler.
-- `app.js` and `languages.js` are classic scripts; `studio.js`, `anchor.js`, and `offline-tts.js` are ES modules.
+- `app.js` and `languages.js` are classic scripts; `studio.js`, `anchor.js`, `neural-tts.js`, and `tts-worker.js` are ES modules.
 - Two-space indentation in JS, CSS, and HTML.
 - Prefer small functions with explicit names over clever abstractions.
 - Keep comments explanatory, especially around browser quirks and animation math.
@@ -2624,7 +2881,8 @@ Current priorities:
 1. Preserve live mode (server.py + /api/news) and static mode
    (data/news-<lang>.json + GitHub Pages).
 2. Preserve all eight language channels and full UI translation.
-3. Keep speechSynthesis as the default voice; the offline MMS voice is opt-in.
+3. Keep the Ninada studio voice as the default; keep the device voice reachable as a
+   per-channel fallback.
 4. Keep the anchor optional: the orb fallback must work if three.js, WebGL, or
    the model fails.
 5. In the studio, overlays and controls must never appear in a capture when
@@ -2654,7 +2912,11 @@ not test (especially real audio and OBS/RTMP).
 | Green mode | `green=1`, chroma-key background with the shadow hidden |
 | Live mode | `server.py` serving `/api/news` from RSS |
 | Mark | The presenter's centre position, `rootX = 0` |
-| MMS | Meta Massively Multilingual Speech model family used for the offline voice |
+| MMS | Meta Massively Multilingual Speech family; used by the earlier offline voice (C3), now removed |
+| Ninada | Hemanth HM's 24 kHz VITS/ONNX streaming TTS engine that powers the default studio voice |
+| ONNX Runtime Web | WASM runtime that executes the Ninada models in the speech worker |
+| Studio voice | The default in-browser Ninada voice (female or male), as opposed to the device voice |
+| Model tier | `studio` (HiFi-GAN, ~28 MB) or `mobile` (iSTFTNet, ~22 MB) weights chosen by device capability |
 | Shot | Camera framing: `close`, `medium`, or `wide` |
 | Snapshot | A static JSON briefing written by GitHub Actions |
 | Static mode | GitHub Pages or `?static=1`, reading snapshots instead of `/api/news` |

@@ -316,12 +316,83 @@
       </div>
 
       <div class="ctrl-tabs" role="tablist" aria-label="Operator sections">
-        <button type="button" class="ctrl-tab is-active" id="ctrlTabStudio" role="tab" aria-selected="true" aria-controls="ctrlPaneStudio" data-tab="studio">Studio</button>
+        <button type="button" class="ctrl-tab is-active" id="ctrlTabBroadcast" role="tab" aria-selected="true" aria-controls="ctrlPaneBroadcast" data-tab="broadcast">Broadcast</button>
+        <button type="button" class="ctrl-tab" id="ctrlTabVoice" role="tab" aria-selected="false" aria-controls="ctrlPaneVoice" data-tab="voice">Voice &amp; audio</button>
+        <button type="button" class="ctrl-tab" id="ctrlTabStudio" role="tab" aria-selected="false" aria-controls="ctrlPaneStudio" data-tab="studio">Studio</button>
         <button type="button" class="ctrl-tab" id="ctrlTabOverride" role="tab" aria-selected="false" aria-controls="ctrlPaneOverride" data-tab="override">Override desk <span class="ctrl-tab-count" id="ctrlTopicCount">0</span></button>
       </div>
 
       <div class="ctrl-scroll" id="ctrlScroll">
-        <div class="ctrl-pane" id="ctrlPaneStudio" data-pane="studio" role="tabpanel" aria-labelledby="ctrlTabStudio">
+        <div class="ctrl-pane" id="ctrlPaneBroadcast" data-pane="broadcast" role="tabpanel" aria-labelledby="ctrlTabBroadcast">
+          <section class="ctrl-section">
+            <h3 class="ctrl-section-title">Channel &amp; language</h3>
+            <div class="ctrl-grid">
+              <div class="ctrl-group ctrl-wide">
+                <label class="ctrl-label" for="ctrlLang">Language</label>
+                <select class="ctrl-select" id="ctrlLang"></select>
+              </div>
+              <div class="ctrl-group">
+                <label class="ctrl-label" for="ctrlShot">Shot</label>
+                <select class="ctrl-select" id="ctrlShot">
+                  <option value="wide">Wide (full body)</option>
+                  <option value="medium">Medium</option>
+                  <option value="close">Close</option>
+                </select>
+              </div>
+              <div class="ctrl-group">
+                <label class="ctrl-label" for="ctrlScene">Scene</label>
+                <select class="ctrl-select" id="ctrlScene">
+                  <option value="newsroom">Newsroom</option>
+                  <option value="amber">Amber desk</option>
+                  <option value="teal">Teal studio</option>
+                  <option value="midnight">Midnight</option>
+                  <option value="crimson">Crimson</option>
+                  <option value="graphite">Graphite</option>
+                </select>
+              </div>
+              <div class="ctrl-group ctrl-toggles">
+                <span class="ctrl-label">Backdrop</span>
+                <label class="ctrl-toggle"><input type="checkbox" id="ctrlGreen"> Green screen</label>
+              </div>
+            </div>
+            <p class="ctrl-hint">Pick the channel language here. The studio reloads that language's news and voice; the first play in a new language downloads its studio voice once and then works offline.</p>
+          </section>
+        </div>
+
+        <div class="ctrl-pane" id="ctrlPaneVoice" data-pane="voice" role="tabpanel" aria-labelledby="ctrlTabVoice" hidden>
+          <section class="ctrl-section">
+            <h3 class="ctrl-section-title">Voice &amp; audio</h3>
+            <div class="ctrl-grid">
+              <div class="ctrl-group">
+                <label class="ctrl-label" for="ctrlVoice">Voice</label>
+                <select class="ctrl-select ctrl-voice" id="ctrlVoice"></select>
+              </div>
+              <div class="ctrl-group">
+                <label class="ctrl-label" for="ctrlPace">Speech pace</label>
+                <select class="ctrl-select" id="ctrlPace"></select>
+              </div>
+              <div class="ctrl-group ctrl-volume">
+                <label class="ctrl-label" for="ctrlSpeechVolume">Speech volume <span class="ctrl-value" id="ctrlSpeechVolumeValue">100%</span></label>
+                <input type="range" class="ctrl-range" id="ctrlSpeechVolume" min="0" max="1" step="0.05" value="1" aria-label="Speech volume">
+              </div>
+              <div class="ctrl-group ctrl-volume">
+                <label class="ctrl-label" for="ctrlMusicVolume">Music volume <span class="ctrl-value" id="ctrlMusicVolumeValue">30%</span></label>
+                <input type="range" class="ctrl-range" id="ctrlMusicVolume" min="0" max="1" step="0.05" value="0.3" aria-label="Music volume">
+              </div>
+              <div class="ctrl-group">
+                <span class="ctrl-label">Voice check</span>
+                <button type="button" class="ctrl-btn" id="ctrlTestVoice">Test voice</button>
+              </div>
+              <div class="ctrl-group ctrl-toggles">
+                <span class="ctrl-label">Music</span>
+                <label class="ctrl-toggle"><input type="checkbox" id="ctrlMusic" checked> Background music</label>
+              </div>
+            </div>
+            <p class="ctrl-hint"><strong>ON Studio · Female/Male</strong> is the built-in neural voice and needs no system voice. Its first use per language downloads a model (about 22–28 MB) with progress shown in the status line. Choose any device voice for a zero-download broadcast.</p>
+          </section>
+        </div>
+
+        <div class="ctrl-pane" id="ctrlPaneStudio" data-pane="studio" role="tabpanel" aria-labelledby="ctrlTabStudio" hidden>
         <section class="ctrl-section ctrl-presets-section">
           <h3 class="ctrl-section-title">Quick presets</h3>
           <div class="ctrl-presets">
@@ -339,7 +410,6 @@
           <div class="ctrl-grid">
             <div class="ctrl-group ctrl-toggles ctrl-features">
               <label class="ctrl-toggle"><input type="checkbox" id="featStream"> Stream mode</label>
-              <label class="ctrl-toggle"><input type="checkbox" id="featOverride"> Manual override</label>
               <label class="ctrl-toggle"><input type="checkbox" id="featDuck"> Music ducking</label>
               <label class="ctrl-toggle"><input type="checkbox" id="featBrand"> Branding</label>
               <label class="ctrl-toggle"><input type="checkbox" id="featRundown"> Rundown &amp; timing</label>
@@ -353,40 +423,6 @@
             </div>
           </div>
           <p class="ctrl-hint ctrl-feature-hint">Each feature writes its state to the URL, so a copied studio link reopens the same setup. Disable any feature to return to the original broadcast.</p>
-        </section>
-
-        <section class="ctrl-section">
-          <h3 class="ctrl-section-title">Manual override</h3>
-          <div class="ctrl-grid">
-            <div class="ctrl-group ctrl-toggles">
-              <span class="ctrl-label">On air</span>
-              <label class="ctrl-toggle"><input type="checkbox" id="ctrlBreaking"> Show breaking override</label>
-            </div>
-            <div class="ctrl-group ctrl-wide">
-              <label class="ctrl-label" for="ctrlOverrideHeadline">Headline</label>
-              <input class="ctrl-input" id="ctrlOverrideHeadline" type="text" placeholder="Breaking headline" autocomplete="off">
-            </div>
-            <div class="ctrl-group">
-              <label class="ctrl-label" for="ctrlOverrideSource">Source</label>
-              <input class="ctrl-input" id="ctrlOverrideSource" type="text" placeholder="ON Newsroom" autocomplete="off">
-            </div>
-            <div class="ctrl-group ctrl-wide">
-              <label class="ctrl-label" for="ctrlOverrideSummary">Summary</label>
-              <input class="ctrl-input" id="ctrlOverrideSummary" type="text" placeholder="Short summary" autocomplete="off">
-            </div>
-            <div class="ctrl-group ctrl-wide">
-              <label class="ctrl-label" for="ctrlOverrideTicker">Ticker text</label>
-              <input class="ctrl-input" id="ctrlOverrideTicker" type="text" placeholder="Ticker line for the override" autocomplete="off">
-            </div>
-            <div class="ctrl-group">
-              <span class="ctrl-label">Apply</span>
-              <div class="ctrl-actions">
-                <button type="button" class="ctrl-btn" id="ctrlPushOverride">Push override</button>
-                <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlClearOverride">Clear</button>
-              </div>
-            </div>
-          </div>
-          <p class="ctrl-hint">Push override puts the banner on air and reads the headline and summary with the channel voice (press Play first if paused). Push again to re-read edited copy; Clear returns to the current story.</p>
         </section>
 
         <section class="ctrl-section">
@@ -539,71 +575,15 @@
         </section>
 
         <section class="ctrl-section">
-          <h3 class="ctrl-section-title">Broadcast</h3>
-          <div class="ctrl-grid">
-            <div class="ctrl-group">
-              <label class="ctrl-label" for="ctrlLang">Language</label>
-              <select class="ctrl-select" id="ctrlLang"></select>
-            </div>
-            <div class="ctrl-group">
-              <label class="ctrl-label" for="ctrlShot">Shot</label>
-              <select class="ctrl-select" id="ctrlShot">
-                <option value="wide">Wide (full body)</option>
-                <option value="medium">Medium</option>
-                <option value="close">Close</option>
-              </select>
-            </div>
-            <div class="ctrl-group">
-              <label class="ctrl-label" for="ctrlScene">Scene</label>
-              <select class="ctrl-select" id="ctrlScene">
-                <option value="newsroom">Newsroom</option>
-                <option value="amber">Amber desk</option>
-                <option value="teal">Teal studio</option>
-                <option value="midnight">Midnight</option>
-                <option value="crimson">Crimson</option>
-                <option value="graphite">Graphite</option>
-              </select>
-            </div>
-            <div class="ctrl-group ctrl-toggles">
-              <span class="ctrl-label">Backdrop</span>
-              <label class="ctrl-toggle"><input type="checkbox" id="ctrlGreen"> Green screen</label>
-            </div>
-          </div>
-        </section>
-
-        <section class="ctrl-section">
-          <h3 class="ctrl-section-title">Voice &amp; audio</h3>
-          <div class="ctrl-grid">
-            <div class="ctrl-group">
-              <label class="ctrl-label" for="ctrlVoice">Voice</label>
-              <select class="ctrl-select ctrl-voice" id="ctrlVoice"></select>
-            </div>
-            <div class="ctrl-group">
-              <label class="ctrl-label" for="ctrlPace">Speech pace</label>
-              <select class="ctrl-select" id="ctrlPace"></select>
-            </div>
-            <div class="ctrl-group ctrl-volume">
-              <label class="ctrl-label" for="ctrlSpeechVolume">Speech volume <span class="ctrl-value" id="ctrlSpeechVolumeValue">100%</span></label>
-              <input type="range" class="ctrl-range" id="ctrlSpeechVolume" min="0" max="1" step="0.05" value="1" aria-label="Speech volume">
-            </div>
-            <div class="ctrl-group ctrl-volume">
-              <label class="ctrl-label" for="ctrlMusicVolume">Music volume <span class="ctrl-value" id="ctrlMusicVolumeValue">30%</span></label>
-              <input type="range" class="ctrl-range" id="ctrlMusicVolume" min="0" max="1" step="0.05" value="0.3" aria-label="Music volume">
-            </div>
-            <div class="ctrl-group">
-              <span class="ctrl-label">Voice check</span>
-              <button type="button" class="ctrl-btn" id="ctrlTestVoice">Test voice</button>
-            </div>
-            <div class="ctrl-group ctrl-toggles">
-              <span class="ctrl-label">Music</span>
-              <label class="ctrl-toggle"><input type="checkbox" id="ctrlMusic" checked> Background music</label>
-            </div>
-          </div>
-        </section>
-
-        <section class="ctrl-section">
           <h3 class="ctrl-section-title">Presenter</h3>
           <div class="ctrl-grid">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="ctrlAnchorModel">Anchor model</label>
+              <select class="ctrl-select" id="ctrlAnchorModel">
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+              </select>
+            </div>
             <div class="ctrl-group">
               <label class="ctrl-label" for="ctrlModelSize">Model size</label>
               <select class="ctrl-select" id="ctrlModelSize">
@@ -727,7 +707,7 @@
               <button type="button" class="ctrl-btn ctrl-ghost" id="ctrlClearTopicOverride">Clear override</button>
             </div>
             <div class="topic-list" id="ctrlTopicList"></div>
-            <p class="ctrl-hint">Each card is a complete override: headline, summary, source, ticker, and optional image or video. <strong>On air</strong> puts that card on the banner, shows its media on the image screen, and reads it with the channel voice. When the read ends, the topic's image holds for 8 seconds or its video plays once on the enlarged screen. <strong>Full screen + audio</strong> gives that video its own soundtrack; without it the video is silent. Close the enlarged screen with Esc or the Close button. Media and text stay in this browser; use https media URLs when you need a portable setup.</p>
+            <p class="ctrl-hint">Each card is a complete override: headline, summary, source, ticker, and optional image or video. <strong>On air</strong> puts that card on the banner, shows its media on the image screen, and reads it with the channel voice. When the read ends, the topic's image holds for 8 seconds or its video plays once on the enlarged screen, then the normal rundown resumes with the next story when <strong>Auto advance</strong> is on. Without auto advance the override stays on air until you press <strong>Clear override</strong>. <strong>Full screen + audio</strong> gives that video its own soundtrack; without it the video is silent. Close the enlarged screen with Esc or the Close button. Media and text stay in this browser; use https media URLs when you need a portable setup.</p>
           </section>
         </div>
 
