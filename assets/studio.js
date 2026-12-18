@@ -228,6 +228,9 @@ const SPEECH_PROFILE_FALLBACK = {
 
 const PACE_OPTIONS = [0.8, 0.9, 1, 1.1, 1.2, 1.3];
 const VOICE_STORAGE_KEY = 'on-studio-voices';
+const NEURAL_VOICE_KEY = 'on-studio-neural-voice';
+const NEURAL_MODULE_PATH = 'assets/neural-tts.js';
+const NEURAL_BYTES = { studio: 28, mobile: 22 };
 const MAX_VOICE_OPTIONS = 16;
 const DEFAULT_MUSIC_VOLUME = 0.3;
 const DEFAULT_DUCK_VOLUME = 0.18;
@@ -397,6 +400,22 @@ function readVoicePrefs() {
   }
 }
 
+function readNeuralVoicePref() {
+  try {
+    return localStorage.getItem(NEURAL_VOICE_KEY) === 'male' ? 'male' : 'female';
+  } catch {
+    return 'female';
+  }
+}
+
+function saveNeuralVoicePref() {
+  try {
+    localStorage.setItem(NEURAL_VOICE_KEY, state.neuralVoice);
+  } catch {
+    /* storage can be unavailable in private or file modes */
+  }
+}
+
 function saveVoicePrefs() {
   try {
     localStorage.setItem(VOICE_STORAGE_KEY, JSON.stringify(state.voiceByLang));
@@ -419,6 +438,7 @@ const state = {
   scene: pick(params.get('scene'), SCENES, 'newsroom'),
   // Presenter and story-card layout. These are CSS-only customisations, so
   // they never fight the anchor's own root-motion or shot transforms.
+  anchorModel: pick(params.get('anchorModel'), ['female', 'male'], 'female'),
   modelSize: pick(params.get('modelSize'), ['small', 'medium', 'large'], 'medium'),
   modelAlign: pick(params.get('modelAlign'), ['left', 'center', 'right'], 'center'),
   modelLevel: pick(params.get('modelLevel'), ['low', 'normal', 'high'], 'normal'),
@@ -486,14 +506,9 @@ const state = {
   breaking: params.get('obreak') === '1',
   overrideSpeaking: false,
   overrideSpoken: false,
-  overrideHeadline: textParam('ohead', ''),
-  overrideSource: textParam('osource', ''),
-  overrideSummary: textParam('osummary', ''),
-  overrideTicker: textParam('oticker', ''),
-  // The topic desk is an extension of the Manual override feature. Its list
-  // and media are local session/show state, not URL state; only the active
-  // topic id travels in the link so a restored `obreak=1` reopens the right
-  // card.
+  // The topic desk is the only override surface. Its list and media are local
+  // session/show state, not URL state; only the active topic id travels in the
+  // link so a restored `obreak=1` reopens the right card.
   overrideTopics: TOPIC_STORED.topics,
   activeTopicId: params.get('otopic') ||
     (params.get('obreak') === '1' ? TOPIC_STORED.activeId : ''),
@@ -509,6 +524,10 @@ const state = {
   // A topic's image/video is presented once per read, after the speech ends.
   mediaPresentTimer: null,
   mediaPresentedTopicId: '',
+  // After an override read (and its one media moment) the rundown resumes on
+  // its own when Auto advance is on. One pending return at a time.
+  overrideReturnPending: false,
+  overrideReturnTimer: null,
   videoBarTimer: null,
   topicSaveTimer: null,
   mediaDb: null,
@@ -555,6 +574,20 @@ const state = {
   playElapsed: 0,
   storyActive: false,
   silent: false,
+  // The on-device studio voice is the default engine. `engine=system` restores
+  // the device voice for a show, and picking a device voice in the panel does
+  // the same for the rest of the session.
+  engine: params.get('engine') === 'system' ? 'system' : 'ninada',
+  neuralVoice: readNeuralVoicePref(),
+  neural: {
+    supported: null,
+    tier: '',
+    loaded: 0,
+    total: 0,
+    fallback: false,
+    ready: false,
+  },
+  neuralBlocked: false,
   testToken: 0,
   speechAvailable: 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
   voices: [],
@@ -640,6 +673,7 @@ const els = {
   ctrlMusicVolume: $('ctrlMusicVolume'),
   ctrlMusicVolumeValue: $('ctrlMusicVolumeValue'),
   ctrlTestVoice: $('ctrlTestVoice'),
+  ctrlAnchorModel: $('ctrlAnchorModel'),
   ctrlModelSize: $('ctrlModelSize'),
   ctrlModelAlign: $('ctrlModelAlign'),
   ctrlModelLevel: $('ctrlModelLevel'),
@@ -656,7 +690,6 @@ const els = {
   ctrlImages: $('ctrlImages'),
   ctrlMusic: $('ctrlMusic'),
   featStream: $('featStream'),
-  featOverride: $('featOverride'),
   featDuck: $('featDuck'),
   featBrand: $('featBrand'),
   featRundown: $('featRundown'),
@@ -667,13 +700,6 @@ const els = {
   featOffline: $('featOffline'),
   featSubstyle: $('featSubstyle'),
   featLooks: $('featLooks'),
-  ctrlBreaking: $('ctrlBreaking'),
-  ctrlOverrideHeadline: $('ctrlOverrideHeadline'),
-  ctrlOverrideSource: $('ctrlOverrideSource'),
-  ctrlOverrideSummary: $('ctrlOverrideSummary'),
-  ctrlOverrideTicker: $('ctrlOverrideTicker'),
-  ctrlPushOverride: $('ctrlPushOverride'),
-  ctrlClearOverride: $('ctrlClearOverride'),
   ctrlAddTopic: $('ctrlAddTopic'),
   ctrlPrevTopic: $('ctrlPrevTopic'),
   ctrlNextTopic: $('ctrlNextTopic'),
@@ -683,8 +709,12 @@ const els = {
   ctrlTopicCount: $('ctrlTopicCount'),
   ctrlTabStudio: $('ctrlTabStudio'),
   ctrlTabOverride: $('ctrlTabOverride'),
+  ctrlTabBroadcast: $('ctrlTabBroadcast'),
+  ctrlTabVoice: $('ctrlTabVoice'),
   ctrlPaneStudio: $('ctrlPaneStudio'),
   ctrlPaneOverride: $('ctrlPaneOverride'),
+  ctrlPaneBroadcast: $('ctrlPaneBroadcast'),
+  ctrlPaneVoice: $('ctrlPaneVoice'),
   videoStage: $('studioVideoStage'),
   videoStagePlayer: $('videoStagePlayer'),
   videoStageImage: $('videoStageImage'),
@@ -1180,14 +1210,14 @@ function activeTopic() {
   return topicById(state.activeTopicId);
 }
 
-function legacyOverride() {
+function emptyOverride() {
   return {
     isTopic: false,
     id: '',
-    headline: state.overrideHeadline,
-    source: state.overrideSource,
-    summary: state.overrideSummary,
-    ticker: state.overrideTicker,
+    headline: '',
+    source: '',
+    summary: '',
+    ticker: '',
     image: '',
     video: '',
     fullscreen: false,
@@ -1196,11 +1226,7 @@ function legacyOverride() {
 
 function activeOverride() {
   const topic = activeTopic();
-  return topic ? { ...topic, isTopic: true } : legacyOverride();
-}
-
-function hasLegacyOverrideCopy() {
-  return Boolean(state.overrideHeadline.trim() || state.overrideSummary.trim());
+  return topic ? { ...topic, isTopic: true } : emptyOverride();
 }
 
 function serializeTopic(topic) {
@@ -1409,7 +1435,7 @@ function setStageVideoSound(enabled) {
 
 /* Close the enlarged stage with wording that matches what is on screen. */
 function closeMediaStage() {
-  hideVideoStage(state.mediaStageMode === 'image' ? 'Photo closed' : 'Video closed');
+  finishMediaStage(state.mediaStageMode === 'image' ? 'Photo closed' : 'Video closed');
 }
 
 function clearMediaStageTimer() {
@@ -1438,6 +1464,11 @@ function scheduleTopicMediaAfterSpeech() {
     state.mediaPresentTimer = null;
     if (state.paused) return;
     presentTopicMediaAfterSpeech();
+    // If the media could not be shown, do not leave the override lingering on
+    // air; the return waits for a stage only while one is actually visible.
+    if (state.overrideReturnPending && !state.videoStageActive) {
+      maybeResumeAfterOverride();
+    }
   }, TOPIC_MEDIA_DELAY);
 }
 
@@ -1449,6 +1480,58 @@ function resetTopicMediaPresentation() {
   state.mediaPresentedTopicId = '';
 }
 
+/* --------------------------------------------------------------------------
+   Automatic return to the rundown
+   -------------------------------------------------------------------------- */
+
+function cancelOverrideReturn() {
+  clearTimeout(state.overrideReturnTimer);
+  state.overrideReturnTimer = null;
+  state.overrideReturnPending = false;
+}
+
+/* Resume the regular rundown once an override read and its single enlarged
+   media moment are over. Called by the media stage after it closes and by the
+   fallback timer for topics without media. Safe to call more than once. */
+function maybeResumeAfterOverride() {
+  if (!state.overrideReturnPending) return;
+  if (!feature('override') || !state.breaking) {
+    cancelOverrideReturn();
+    return;
+  }
+  // Let the enlarged image or video finish its one appearance first.
+  if (state.videoStageActive || state.mediaPresentTimer) return;
+  // A paused channel, or an operator who turned Auto advance off, stays on air.
+  if (!state.started || state.paused || !state.autoAdvance) return;
+  cancelOverrideReturn();
+  // Clearing normally re-reads the interrupted story; the automatic return
+  // continues the program with the next regular story instead.
+  setBreaking(false, { resume: false, status: 'Override complete — resuming the rundown' });
+  nextStory();
+}
+
+function scheduleOverrideReturn() {
+  // A paused channel, or an operator who turned Auto advance off, keeps the
+  // override on air until it is cleared by hand.
+  cancelOverrideReturn();
+  if (!state.started || state.paused || !state.autoAdvance) return;
+  const data = activeOverride();
+  state.overrideReturnPending = true;
+  // With media, closing the enlarged stage drives the return. Without media,
+  // let the last line land and then continue on a short beat.
+  if (!data.video && !data.image) {
+    state.overrideReturnTimer = setTimeout(maybeResumeAfterOverride, 1800);
+  }
+}
+
+/* Close the enlarged stage and hand a finished override back to the rundown.
+   Re-reading an override uses hideVideoStage() directly, so starting a new
+   read can never trigger a return in the middle of that read. */
+function finishMediaStage(message = '') {
+  hideVideoStage(message);
+  maybeResumeAfterOverride();
+}
+
 function scheduleMediaStageHide(milliseconds) {
   clearMediaStageTimer();
   state.mediaStageRemaining = Math.max(0, milliseconds);
@@ -1456,7 +1539,7 @@ function scheduleMediaStageHide(milliseconds) {
   state.mediaStageTimer = setTimeout(() => {
     state.mediaStageTimer = null;
     state.mediaStageRemaining = 0;
-    hideVideoStage();
+    finishMediaStage();
   }, state.mediaStageRemaining);
 }
 
@@ -1516,7 +1599,7 @@ function showTopicMediaStage(topic) {
     player.loop = false;
     player.onended = () => {
       if (state.videoStageActive && state.mediaStageMode === 'video') {
-        hideVideoStage('Video finished');
+        finishMediaStage('Video finished');
       }
     };
     player.onplaying = () => {
@@ -1533,7 +1616,7 @@ function showTopicMediaStage(topic) {
         showTopicMediaStage({ ...topic, video: '', fullscreen: false });
         setStatus('Video could not play — showing the topic photo', true);
       } else {
-        hideVideoStage('Video could not play');
+        finishMediaStage('Video could not play');
       }
     };
     if (player.getAttribute('src') !== topic.video) {
@@ -1600,7 +1683,7 @@ function showTopicMediaStage(topic) {
       image.alt = cleanText(topic.headline) || 'Override topic image';
       image.onerror = () => {
         if (state.videoStageActive && state.mediaStageMode === 'image') {
-          hideVideoStage('Photo could not be shown');
+          finishMediaStage('Photo could not be shown');
         }
       };
       if (image.getAttribute('src') !== topic.image) image.src = topic.image;
@@ -1759,19 +1842,25 @@ function moveTopic(id, delta) {
 }
 
 function setControlTab(name) {
-  const override = name === 'override';
-  if (els.ctrlPaneStudio) els.ctrlPaneStudio.hidden = override;
-  if (els.ctrlPaneOverride) els.ctrlPaneOverride.hidden = !override;
-  if (els.ctrlTabStudio) {
-    els.ctrlTabStudio.classList.toggle('is-active', !override);
-    els.ctrlTabStudio.setAttribute('aria-selected', String(!override));
-  }
-  if (els.ctrlTabOverride) {
-    els.ctrlTabOverride.classList.toggle('is-active', override);
-    els.ctrlTabOverride.setAttribute('aria-selected', String(override));
+  const tabs = [
+    ['broadcast', 'ctrlTabBroadcast', 'ctrlPaneBroadcast'],
+    ['voice', 'ctrlTabVoice', 'ctrlPaneVoice'],
+    ['studio', 'ctrlTabStudio', 'ctrlPaneStudio'],
+    ['override', 'ctrlTabOverride', 'ctrlPaneOverride'],
+  ];
+  const target = tabs.some(([key]) => key === name) ? name : 'broadcast';
+  for (const [key, tabId, paneId] of tabs) {
+    const active = key === target;
+    const tab = els[tabId];
+    const pane = els[paneId];
+    if (pane) pane.hidden = !active;
+    if (tab) {
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    }
   }
   if (els.ctrlScroll) els.ctrlScroll.scrollTop = 0;
-  if (override) renderOverrideTopics();
+  if (target === 'override') renderOverrideTopics();
 }
 
 function topicField(card, topic, field, label, options = {}) {
@@ -2035,7 +2124,6 @@ function applyOverride() {
     els.breaking.setAttribute('aria-hidden', live ? 'false' : 'true');
   }
   if (els.breakingFlag) els.breakingFlag.textContent = strings().breaking || 'BREAKING';
-  if (els.ctrlBreaking) els.ctrlBreaking.checked = live;
   if (!on || !state.breaking) return;
 
   const data = activeOverride();
@@ -2075,6 +2163,9 @@ function speakOverride() {
   if (!state.started || state.paused) return;
 
   const data = activeOverride();
+  // A new or repeated read starts a fresh return cycle; cancel any pending
+  // hand-back before it can fire against this read.
+  cancelOverrideReturn();
   cancelSpeech();
   // A fresh read owns a fresh media moment: the topic is shown once after the
   // speech ends, even if the operator re-reads the same card.
@@ -2090,7 +2181,15 @@ function speakOverride() {
     state.overrideSpeaking = false;
     state.overrideSpoken = true;
     state.storyActive = false;
-    presentTopicMediaAfterSpeech();
+    if (state.autoAdvance) {
+      state.overrideReturnPending = true;
+      const shown = presentTopicMediaAfterSpeech();
+      if (!shown) {
+        state.overrideReturnTimer = setTimeout(maybeResumeAfterOverride, 1200);
+      }
+    } else {
+      presentTopicMediaAfterSpeech();
+    }
     return;
   }
 
@@ -2115,17 +2214,18 @@ function speakOverride() {
   speakChunk(token);
 }
 
-function setBreaking(active) {
+function setBreaking(active, options = {}) {
   const wasActive = state.breaking;
   const on = Boolean(active) && feature('override');
-  // A bare checkbox or a restored `obreak=1` link should use the first desk
-  // topic when there is no quick-banner copy to read.
-  if (on && !activeTopic() && !hasLegacyOverrideCopy() && state.overrideTopics.length) {
+  // A new read or a manual clear supersedes any pending automatic return.
+  cancelOverrideReturn();
+  // A restored `obreak=1` link should reopen the first desk topic.
+  if (on && !activeTopic() && state.overrideTopics.length) {
     state.activeTopicId = state.overrideTopics[0].id;
   }
   if (on === state.breaking && on) {
-    // Pressing "Push override" again re-reads the current fields, which is the
-    // natural way to announce an edited update without waiting for a new story.
+    // Pressing On air again re-reads the current card, which is the natural
+    // way to announce an edited update without waiting for a new story.
     applyOverride();
     state.overrideSpoken = false;
     speakOverride();
@@ -2145,7 +2245,7 @@ function setBreaking(active) {
     state.overrideSpoken = false;
     hideSubtitle();
     applyOverride();
-    setStatus('Manual override on air', true);
+    setStatus('Override on air', true);
     speakOverride();
   } else if (wasActive) {
     hideVideoStage();
@@ -2153,11 +2253,14 @@ function setBreaking(active) {
     state.overrideSpoken = false;
     applyOverride();
     buildTicker();
-    setStatus('Manual override cleared');
+    setStatus(options.status || 'Override cleared');
     if (state.stories.length) {
       const index = clamp(state.index, 0, state.stories.length - 1);
       if (state.started && !state.paused) {
-        showStory(index);
+        // A normal clear re-reads the interrupted story; the automatic return
+        // passes resume:false and advances to the next regular story instead.
+        if (options.resume === false) renderStory(state.stories[index], index);
+        else showStory(index);
       } else {
         renderStory(state.stories[index], index);
         // Clearing while paused stages the story so Play reads it from the top.
@@ -2368,14 +2471,10 @@ function syncFeatureControls() {
   const setValue = (element, value) => {
     if (element && document.activeElement !== element) element.value = value;
   };
-  setValue(els.ctrlOverrideHeadline, state.overrideHeadline);
-  setValue(els.ctrlOverrideSource, state.overrideSource);
-  setValue(els.ctrlOverrideSummary, state.overrideSummary);
-  setValue(els.ctrlOverrideTicker, state.overrideTicker);
+  setValue(els.ctrlBrandName, state.brandName);
   if (els.ctrlTickerSpeed) setValue(els.ctrlTickerSpeed, String(state.tickerSpeed));
   if (els.ctrlTickerSpeedValue) els.ctrlTickerSpeedValue.textContent = `${Math.round(state.tickerSpeed)} px/s`;
   if (els.ctrlStoryHold) setValue(els.ctrlStoryHold, String(state.storyHold));
-  setValue(els.ctrlBrandName, state.brandName);
   setValue(els.ctrlBrandTag, state.brandTag);
   setValue(els.ctrlAccent, state.brandAccent);
   setValue(els.ctrlLogo, state.brandLogo);
@@ -2392,7 +2491,6 @@ function syncFeatureControls() {
   setValue(els.ctrlOfflineTitle, state.offlineTitle);
   setValue(els.ctrlOfflineText, state.offlineText);
   if (els.ctrlLook) els.ctrlLook.value = state.look;
-  if (els.ctrlBreaking) els.ctrlBreaking.checked = feature('override') && state.breaking;
   updateTopicReadout();
 }
 
@@ -2419,6 +2517,7 @@ function setFeature(name, enabled) {
   const wasBreaking = name === 'override' && state.breaking;
   state.features[name] = Boolean(enabled);
   if (name === 'override' && !state.features.override) {
+    cancelOverrideReturn();
     hideVideoStage();
     state.breaking = false;
     state.overrideSpeaking = false;
@@ -2455,7 +2554,7 @@ function setFeature(name, enabled) {
     }
   }
   const labels = {
-    stream: 'Stream mode', override: 'Manual override', duck: 'Music ducking',
+    stream: 'Stream mode', override: 'Override desk', duck: 'Music ducking',
     brand: 'Branding', rundown: 'Rundown & timing', templates: 'Lower-third templates',
     photo: 'Full-bleed photo', qr: 'QR / social card', sponsor: 'Sponsor slot',
     offline: 'Offline card', substyle: 'Subtitle styles', looks: 'Look presets',
@@ -3069,6 +3168,7 @@ function applyPreset(name) {
 function resetLayout() {
   state.shot = 'wide';
   state.scene = 'newsroom';
+  state.anchorModel = 'female';
   state.modelSize = 'medium';
   state.modelAlign = 'center';
   state.modelLevel = 'normal';
@@ -3077,6 +3177,7 @@ function resetLayout() {
   state.cardLevel = 'normal';
   resetPlacement({ announce: false });
   applyChrome();
+  setAnchorModel(state.anchorModel, { announce: false });
   syncUrl();
   setStatus('Layout reset');
 }
@@ -3122,6 +3223,7 @@ function applyChrome() {
   if (els.ctrlAutoAdvance) els.ctrlAutoAdvance.checked = state.autoAdvance;
   if (els.ctrlImages) els.ctrlImages.checked = state.images;
   if (els.ctrlShot) els.ctrlShot.value = state.shot;
+  if (els.ctrlAnchorModel) els.ctrlAnchorModel.value = state.anchorModel;
   if (els.startHint) {
     els.startHint.textContent = state.silent ? strings().silent : DEFAULT_START_HINT;
   }
@@ -3140,6 +3242,7 @@ function syncUrl() {
   // Keep defaults out of the URL, so a plain studio URL stays short. Any
   // non-default choice is persisted and restored on reload.
   const layoutKeys = {
+    anchorModel: ['female', state.anchorModel],
     modelSize: ['medium', state.modelSize],
     modelAlign: ['center', state.modelAlign],
     modelLevel: ['normal', state.modelLevel],
@@ -3165,6 +3268,7 @@ function syncUrl() {
   }
   if (Math.abs(state.rate - 1) < 0.001) next.delete('rate');
   else next.set('rate', state.rate.toFixed(2));
+  if (state.engine === 'system') next.set('engine', 'system'); else next.delete('engine');
   if (state.green) next.set('green', '1'); else next.delete('green');
   if (state.images) next.delete('images'); else next.set('images', '0');
   if (state.showAnchor) next.delete('anchor'); else next.set('anchor', '0');
@@ -3192,10 +3296,6 @@ function syncUrl() {
   };
   // Write a setting only while its feature is on; disabling a feature also
   // removes its settings from the URL instead of leaving dead parameters.
-  writeText('ohead', feature('override') ? state.overrideHeadline : '');
-  writeText('osource', feature('override') ? state.overrideSource : '');
-  writeText('osummary', feature('override') ? state.overrideSummary : '');
-  writeText('oticker', feature('override') ? state.overrideTicker : '');
   if (feature('override') && state.breaking) next.set('obreak', '1');
   else next.delete('obreak');
   if (feature('override') && state.breaking && activeTopic()) {
@@ -3377,10 +3477,28 @@ function buildTicker() {
    3D anchor
    -------------------------------------------------------------------------- */
 
+let anchorModelRequest = 0;
+
+function normalizeAnchorModel(value) {
+  return value === 'male' ? 'male' : 'female';
+}
+
+function anchorModelLabel(model) {
+  return model === 'male' ? 'Male' : 'Female';
+}
+
+function syncAnchorModelControl() {
+  if (els.ctrlAnchorModel) els.ctrlAnchorModel.value = state.anchorModel;
+}
+
 async function mountAnchor() {
   try {
     const module = await import('./anchor.js');
-    const api = await module.mountAnchor();
+    const requested = state.anchorModel;
+    const api = await module.mountAnchor({
+      model: requested,
+      fallbackModel: requested === 'male' ? 'female' : '',
+    });
     state.anchor = api;
     api.setStudioMode(true);
     api.setLanguage(state.lang);
@@ -3388,12 +3506,58 @@ async function mountAnchor() {
     api.setAutoActions(state.autoActions);
     api.setGreenScreen(state.green);
     api.showCta(false);
+    const mountedModel = normalizeAnchorModel(api.getModel?.());
+    if (mountedModel !== requested && state.anchorModel === requested) {
+      // The URL/saved male model could not load; fall back to the default
+      // female presenter and keep every operator control in sync.
+      state.anchorModel = mountedModel;
+      syncAnchorModelControl();
+      syncUrl();
+      setStatus(
+        `${anchorModelLabel(requested)} anchor model unavailable — using ${anchorModelLabel(mountedModel)}`,
+        true
+      );
+    }
+    if (state.anchorModel !== mountedModel) {
+      await setAnchorModel(state.anchorModel, { announce: true });
+    }
     return api;
   } catch {
     state.anchor = null;
     setStatus('3D anchor unavailable — audio-only broadcast.', true);
     return null;
   }
+}
+
+async function setAnchorModel(value, { announce = true } = {}) {
+  const model = normalizeAnchorModel(value);
+  const request = ++anchorModelRequest;
+  state.anchorModel = model;
+  syncAnchorModelControl();
+  syncUrl();
+  const label = `Anchor model: ${anchorModelLabel(model)}`;
+  const api = state.anchor;
+  if (!api?.setModel) {
+    if (announce) setStatus(label);
+    return false;
+  }
+  let ok = false;
+  try {
+    ok = await api.setModel(model);
+  } catch {
+    ok = false;
+  }
+  if (request !== anchorModelRequest) return false;
+  const active = normalizeAnchorModel(api.getModel?.());
+  if (ok && active === model) {
+    if (announce) setStatus(label);
+    return true;
+  }
+  state.anchorModel = active;
+  syncAnchorModelControl();
+  syncUrl();
+  if (announce) setStatus('Could not load that anchor model', true);
+  return false;
 }
 
 function anchorCall(method, ...args) {
@@ -3424,6 +3588,79 @@ function nextLiveAction() {
   const name = pool[state.liveActionIndex % pool.length];
   state.liveActionIndex += 1;
   return name;
+}
+
+/* --------------------------------------------------------------------------
+   ON studio voice (Ninada WASM/ONNX)
+   --------------------------------------------------------------------------
+   The default engine. Synthesis runs in a worker and streams 24 kHz audio,
+   so the studio animation and ticker never block. The first read in a
+   language downloads its model from Hugging Face; the device voice remains
+   available as a per-show fallback.
+   -------------------------------------------------------------------------- */
+
+let neuralModulePromise = null;
+let neuralModuleRef = null;
+
+function neuralModule() {
+  if (location.protocol === 'file:') {
+    return Promise.reject(new Error('neural-unsupported'));
+  }
+  if (!neuralModulePromise) {
+    const url = new URL(NEURAL_MODULE_PATH, document.baseURI).href;
+    neuralModulePromise = import(url)
+      .then((mod) => {
+        neuralModuleRef = mod;
+        return mod;
+      })
+      .catch((error) => {
+        neuralModulePromise = null;
+        throw error;
+      });
+  }
+  return neuralModulePromise;
+}
+
+function neuralActive() {
+  return state.engine !== 'system' && state.neural.supported !== false;
+}
+
+function neuralVoiceLabel() {
+  return state.neuralVoice === 'male' ? 'Male' : 'Female';
+}
+
+function neuralSizeMb() {
+  return NEURAL_BYTES[state.neural.tier === 'studio' ? 'studio' : 'mobile'];
+}
+
+function neuralProgress() {
+  if (!state.neural.total) return 'Preparing the studio voice…';
+  const loaded = (state.neural.loaded / 1e6).toFixed(1);
+  const total = (state.neural.total / 1e6).toFixed(1);
+  return `Preparing voice… ${loaded} / ${total} MB`;
+}
+
+function stopNeuralAudio() {
+  try {
+    neuralModuleRef?.stop?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+async function initNeural() {
+  try {
+    const mod = await neuralModule();
+    state.neural.supported = Boolean(mod.isSupported?.());
+    state.neural.tier = typeof mod.voiceTier === 'function' ? mod.voiceTier() : 'mobile';
+  } catch {
+    state.neural.supported = false;
+  }
+  if (!neuralActive() && !state.speechAvailable) {
+    state.silent = true;
+    setStatus(strings().silent, true);
+  }
+  populateVoiceControl();
 }
 
 /* --------------------------------------------------------------------------
@@ -3516,7 +3753,7 @@ function resolveVoice(lang) {
 async function refreshVoices() {
   state.voices = await waitForVoices();
   state.voice = resolveVoice(state.lang);
-  state.silent = !state.speechAvailable || !state.voice;
+  state.silent = !neuralActive() && (!state.speechAvailable || !state.voice);
   populateVoiceControl();
   syncPaceControl();
   if (state.silent) {
@@ -3534,9 +3771,11 @@ function cancelSpeech() {
   state.token += 1;
   state.testToken += 1;
   state.overrideSpeaking = false;
+  state.neuralBlocked = false;
   clearTimers();
   hideSubtitle();
   setDucking(false);
+  stopNeuralAudio();
   if (state.speechAvailable) {
     try {
       window.speechSynthesis.cancel();
@@ -3583,6 +3822,141 @@ function startSpeech(story) {
 }
 
 function speakChunk(token, retryWithoutVoice = false) {
+  if (token !== state.token || !state.storyActive) return;
+  if (state.chunkIndex >= state.chunks.length) {
+    finishActiveSpeech(token);
+    return;
+  }
+  if (neuralActive() && !retryWithoutVoice) {
+    speakNeuralChunk(token);
+    return;
+  }
+  speakChunkDevice(token, retryWithoutVoice);
+}
+
+async function speakNeuralChunk(token) {
+  if (token !== state.token || !state.storyActive) return;
+  if (state.chunkIndex >= state.chunks.length) {
+    finishActiveSpeech(token);
+    return;
+  }
+
+  const chunk = state.chunks[state.chunkIndex];
+  const profile = speechProfile();
+  // The caption appears while the first model download is still running, so a
+  // cold start never looks like a stalled studio.
+  showSubtitle(chunk);
+  setDucking(true);
+
+  let mod;
+  try {
+    mod = await neuralModule();
+  } catch {
+    state.neural.supported = false;
+    state.neural.ready = false;
+    if (state.speechAvailable) {
+      setStatus('Studio voice unavailable — using the device voice', true);
+      speakChunkDevice(token);
+    } else {
+      state.silent = true;
+      setStatus(strings().silent, true);
+      anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
+    }
+    return;
+  }
+
+  if (token !== state.token || !state.storyActive) return;
+  if (!mod.isSupported?.()) {
+    state.neural.supported = false;
+    state.neural.ready = false;
+    if (state.speechAvailable) {
+      setStatus('Studio voice unsupported here — using the device voice', true);
+      speakChunkDevice(token);
+    } else {
+      state.silent = true;
+      setStatus(strings().silent, true);
+      anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
+    }
+    return;
+  }
+
+  if (!state.neural.tier) {
+    state.neural.tier = typeof mod.voiceTier === 'function' ? mod.voiceTier() : 'mobile';
+  }
+  setStatus(neuralProgress());
+
+  try {
+    const result = await mod.speak(chunk, {
+      lang: state.lang,
+      voice: state.neuralVoice,
+      rate: speechRate(),
+      tier: state.neural.tier,
+      onProgress: (info) => {
+        state.neural.loaded = info.loaded || 0;
+        state.neural.total = info.total || 0;
+        if (state.storyActive && !state.paused) setStatus(neuralProgress());
+      },
+      onReady: (engine) => {
+        state.neural.ready = true;
+        state.neural.fallback = Boolean(engine.fallback);
+        if (engine.fallback) {
+          setStatus('Studio model unavailable — using the offline synth', true);
+        } else {
+          setStatus(`ON Studio voice · ${neuralVoiceLabel()} · ${neuralSizeMb()} MB`, false);
+        }
+      },
+      onStart: () => {
+        if (token !== state.token) return;
+        state.neuralBlocked = false;
+        clearTimeout(state.watchdog);
+        showSubtitle(chunk);
+        state.chunkChars = state.chunkIndex > 0
+          ? state.chunks.slice(0, state.chunkIndex).join(' ').length
+          : 0;
+        anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
+      },
+    });
+
+    if (token !== state.token || result?.cancelled || !state.storyActive) return;
+    anchorCall('finishChunk');
+    state.chunkIndex += 1;
+    state.chunkChars = state.chunks.slice(0, state.chunkIndex).join(' ').length;
+    // The studio's inter-sentence beat is kept so the read sounds like the
+    // device-voice broadcasts operators already know.
+    const sentenceEnd = /[.!?…।॥。！？]["'”’)\]]*$/.test(chunk);
+    const gap = sentenceEnd ? profile.pause : Math.min(45, profile.pause);
+    clearTimeout(state.chunkTimer);
+    state.chunkTimer = setTimeout(() => {
+      if (token === state.token) speakChunk(token);
+    }, gap);
+  } catch (error) {
+    if (token !== state.token) return;
+    const reason = String(error?.message || '');
+    if (reason === 'not-allowed') {
+      // AudioContext needs a gesture. Show the captions, keep the rundown on
+      // schedule, and retry from the next click or Play.
+      state.neuralBlocked = true;
+      state.silent = true;
+      setStatus(strings().blocked, true);
+      showSubtitle(chunk);
+      anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
+      return;
+    }
+    state.neural.supported = false;
+    state.neural.ready = false;
+    if (state.speechAvailable) {
+      setStatus('Studio voice failed — using the device voice', true);
+      speakChunkDevice(token);
+    } else {
+      state.silent = true;
+      setStatus(strings().silent, true);
+      showSubtitle(chunk);
+      anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
+    }
+  }
+}
+
+function speakChunkDevice(token, retryWithoutVoice = false) {
   if (token !== state.token || !state.storyActive) return;
   if (state.chunkIndex >= state.chunks.length) {
     finishActiveSpeech(token);
@@ -3648,7 +4022,7 @@ function speakChunk(token, retryWithoutVoice = false) {
     const gap = sentenceEnd ? profile.pause : Math.min(45, profile.pause);
     clearTimeout(state.chunkTimer);
     state.chunkTimer = setTimeout(() => {
-      if (token === state.token) speakChunk(token);
+      if (token === state.token) speakChunkDevice(token);
     }, gap);
   };
 
@@ -3662,7 +4036,7 @@ function speakChunk(token, retryWithoutVoice = false) {
       anchorCall('finishChunk');
       clearTimeout(state.chunkTimer);
       state.chunkTimer = setTimeout(() => {
-        if (token === state.token) speakChunk(token, true);
+        if (token === state.token) speakChunkDevice(token, true);
       }, 140);
       return;
     }
@@ -3696,10 +4070,10 @@ function finishOverrideSpeech(token) {
   anchorCall('finishChunk');
   if (els.progress) els.progress.style.width = '100%';
   // Once the read is done, give the topic's image or video its single enlarged
-  // moment. Videos play once; photos hold for TOPIC_MEDIA_HOLD.
+  // moment. Videos play once; photos hold for TOPIC_MEDIA_HOLD. When that
+  // moment ends the rundown resumes automatically if Auto advance is on.
   scheduleTopicMediaAfterSpeech();
-  // Deliberately no advance: the override stays on air until the operator
-  // clears it, and the next story resumes from where it stopped.
+  scheduleOverrideReturn();
 }
 
 function finishActiveSpeech(token) {
@@ -3744,6 +4118,14 @@ function finishStory(token) {
 }
 
 function testVoice() {
+  if (neuralActive()) {
+    testNeuralVoice();
+    return;
+  }
+  testVoiceDevice();
+}
+
+function testVoiceDevice() {
   if (!state.speechAvailable || !state.voice) {
     setStatus(strings().silent, true);
     return;
@@ -3804,6 +4186,100 @@ function testVoice() {
     setStatus(`Voice check: ${state.voice.name}`);
   } catch {
     setStatus(strings().blocked, true);
+  }
+}
+
+async function testNeuralVoice() {
+  if (state.storyActive) {
+    setStatus('Wait for the story to finish to test a voice.', true);
+    return;
+  }
+
+  const profile = speechProfile();
+  const phrase = profile.test || SPEECH_PROFILE_FALLBACK.test;
+  const testId = ++state.testToken;
+  const advanceWasPending = Boolean(state.advanceTimer);
+  if (advanceWasPending) {
+    clearTimeout(state.advanceTimer);
+    state.advanceTimer = null;
+  }
+  const finishTest = () => {
+    if (testId !== state.testToken) return;
+    hideSubtitle();
+    setDucking(false);
+    anchorCall('finishChunk');
+    if (advanceWasPending && state.started) {
+      state.advanceTimer = setTimeout(() => nextStory(), 500);
+    }
+  };
+
+  let mod;
+  try {
+    mod = await neuralModule();
+  } catch {
+    state.neural.supported = false;
+    state.neural.ready = false;
+    if (state.speechAvailable) testVoiceDevice();
+    else setStatus(strings().silent, true);
+    return;
+  }
+
+  if (testId !== state.testToken) return;
+  if (!mod.isSupported?.()) {
+    state.neural.supported = false;
+    state.neural.ready = false;
+    if (state.speechAvailable) testVoiceDevice();
+    else setStatus(strings().silent, true);
+    return;
+  }
+  if (!state.neural.tier) {
+    state.neural.tier = typeof mod.voiceTier === 'function' ? mod.voiceTier() : 'mobile';
+  }
+
+  stopNeuralAudio();
+  setDucking(true);
+  showSubtitle(phrase);
+  setStatus(neuralProgress());
+  let started = false;
+
+  try {
+    const result = await mod.speak(phrase, {
+      lang: state.lang,
+      voice: state.neuralVoice,
+      rate: speechRate(),
+      tier: state.neural.tier,
+      onProgress: (info) => {
+        state.neural.loaded = info.loaded || 0;
+        state.neural.total = info.total || 0;
+        setStatus(neuralProgress());
+      },
+      onReady: (engine) => {
+        state.neural.ready = true;
+        state.neural.fallback = Boolean(engine.fallback);
+        if (engine.fallback) setStatus('Studio model unavailable — using the offline synth', true);
+      },
+      onStart: () => {
+        started = true;
+        showSubtitle(phrase);
+        anchorCall('startChunk', { text: phrase, lang: state.lang, rate: speechRate() });
+      },
+    });
+    if (testId !== state.testToken) return;
+    if (started) finishTest();
+    if (!result?.cancelled) {
+      setStatus(`Voice check: ON Studio · ${neuralVoiceLabel()}`);
+    }
+  } catch (error) {
+    if (testId !== state.testToken) return;
+    finishTest();
+    if (String(error?.message || '') === 'not-allowed') {
+      state.neuralBlocked = true;
+      setStatus(strings().blocked, true);
+    } else {
+      state.neural.supported = false;
+      state.neural.ready = false;
+      setStatus('Studio voice failed — using the device voice', true);
+    }
   }
 }
 
@@ -4085,6 +4561,7 @@ async function beginBroadcast() {
   }
 
   await refreshVoices();
+  state.neuralBlocked = false;
   applyChrome();
 
   if (!state.voices.length && state.speechAvailable) {
@@ -4165,6 +4642,9 @@ function togglePause() {
         /* ignore */
       }
     }
+    // The studio worker keeps its model warm; cancelling just stops the
+    // current sentence so resume can re-speak it.
+    stopNeuralAudio();
     hideSubtitle();
     setDucking(false);
     anchorCall('pause');
@@ -4174,7 +4654,14 @@ function togglePause() {
       state.resumeAdvance = false;
       state.advanceTimer = setTimeout(() => nextStory(), 500);
     }
-    if (!state.silent && state.storyActive) {
+    if (state.neuralBlocked) {
+      // The first attempt hit the autoplay gate. This click is the gesture the
+      // AudioContext needs, so re-speak the interrupted sentence now.
+      state.neuralBlocked = false;
+      state.silent = false;
+      setDucking(true);
+      speakChunk(++state.token);
+    } else if (!state.silent && state.storyActive) {
       // Resume at the start of the interrupted chunk. The chunk index is
       // preserved while paused, so no sentence is skipped or repeated. If the
       // last chunk had already ended, speakChunk() finishes the story.
@@ -4188,6 +4675,9 @@ function togglePause() {
       // for Play instead of appearing behind a paused broadcast.
       presentTopicMediaAfterSpeech();
     }
+    // A return that was pending when the channel paused resumes now (unless a
+    // media moment is still on screen, in which case its own close drives it).
+    if (state.overrideReturnPending) maybeResumeAfterOverride();
     anchorCall('resume');
     setStatus('Playing');
   }
@@ -4234,6 +4724,10 @@ async function switchLanguage(lang) {
   anchorCall('setLanguage', lang);
   state.voice = null;
   state.silent = false;
+  state.neural.loaded = 0;
+  state.neural.total = 0;
+  state.neural.ready = false;
+  state.neuralBlocked = false;
   applyChrome();
   syncUrl();
   updatePlayButton();
@@ -4273,9 +4767,31 @@ async function switchLanguage(lang) {
 function populateVoiceControl() {
   if (!els.ctrlVoice) return;
   const voices = voicesForLanguage(state.lang);
+  const neural = state.engine !== 'system' && state.neural.supported !== false;
   els.ctrlVoice.textContent = '';
+  els.ctrlVoice.disabled = false;
 
-  if (!voices.length) {
+  // The studio voice is offered first because it is the default; the device
+  // voices stay one selection away as a per-show fallback.
+  if (neural) {
+    for (const [value, label] of [['neural:female', 'Female'], ['neural:male', 'Male']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = `ON Studio · ${label}`;
+      els.ctrlVoice.append(option);
+    }
+  }
+
+  if (state.speechAvailable) {
+    for (const voice of voices) {
+      const option = document.createElement('option');
+      option.value = voice.voiceURI;
+      option.textContent = `${neural ? 'Device · ' : ''}${voice.name} — ${voice.lang}`;
+      els.ctrlVoice.append(option);
+    }
+  }
+
+  if (!els.ctrlVoice.options.length) {
     const option = document.createElement('option');
     option.value = '';
     option.textContent = state.speechAvailable ? 'No voice for this language' : 'Speech unavailable';
@@ -4285,16 +4801,17 @@ function populateVoiceControl() {
     return;
   }
 
-  els.ctrlVoice.disabled = false;
-  for (const voice of voices) {
-    const option = document.createElement('option');
-    option.value = voice.voiceURI;
-    option.textContent = `${voice.name} — ${voice.lang}`;
-    els.ctrlVoice.append(option);
+  if (neural) {
+    els.ctrlVoice.value = state.neuralVoice === 'male' ? 'neural:male' : 'neural:female';
+    els.ctrlVoice.title = `ON Studio voice · ${neuralVoiceLabel()} (${neuralSizeMb()} MB first use)`;
+    return;
   }
+
   const selected = voices.find((voice) => voice.voiceURI === state.voice?.voiceURI) || voices[0];
-  els.ctrlVoice.value = selected.voiceURI;
-  els.ctrlVoice.title = `${selected.name} (${selected.lang})`;
+  if (selected) {
+    els.ctrlVoice.value = selected.voiceURI;
+    els.ctrlVoice.title = `${selected.name} (${selected.lang})`;
+  }
 }
 
 function syncPaceControl() {
@@ -4380,13 +4897,36 @@ function buildControls() {
   syncPaceControl();
 
   els.ctrlVoice?.addEventListener('change', (event) => {
-    const voice = state.voices.find((item) => item.voiceURI === event.target.value);
+    const value = String(event.target.value || '');
+
+    if (value.startsWith('neural:')) {
+      state.neuralVoice = value.endsWith('male') ? 'male' : 'female';
+      state.engine = 'ninada';
+      state.silent = false;
+      state.neuralBlocked = false;
+      saveNeuralVoicePref();
+      setStatus(`Voice: ON Studio · ${neuralVoiceLabel()}`);
+      populateVoiceControl();
+      syncUrl();
+      // Restart the read so the operator hears the chosen voice now instead of
+      // waiting for the whole story to finish.
+      if (state.storyActive && state.started && !state.paused) {
+        if (feature('override') && state.breaking) speakOverride();
+        else showStory(state.index);
+      }
+      return;
+    }
+
+    const voice = state.voices.find((item) => item.voiceURI === value);
     if (!voice) return;
+    state.engine = 'system';
     state.voice = voice;
     state.silent = false;
+    state.neuralBlocked = false;
     state.voiceByLang[state.lang] = voice.voiceURI;
     saveVoicePrefs();
     setStatus(`Voice: ${voice.name}`);
+    syncUrl();
     // Restart the current story so the operator hears the chosen voice now
     // instead of waiting for the whole story to finish.
     if (state.storyActive && state.started && !state.paused) {
@@ -4429,7 +4969,7 @@ function buildControls() {
   // Optional feature toggles. Each one writes its flag to the URL and applies
   // immediately without interrupting the broadcast.
   for (const [id, key] of [
-    ['featStream', 'stream'], ['featOverride', 'override'], ['featDuck', 'duck'],
+    ['featStream', 'stream'], ['featDuck', 'duck'],
     ['featBrand', 'brand'], ['featRundown', 'rundown'], ['featTemplates', 'templates'],
     ['featPhoto', 'photo'], ['featQr', 'qr'], ['featSponsor', 'sponsor'],
     ['featOffline', 'offline'], ['featSubstyle', 'substyle'], ['featLooks', 'looks'],
@@ -4437,52 +4977,11 @@ function buildControls() {
     els[id]?.addEventListener('change', (event) => setFeature(key, event.target.checked));
   }
 
-  const bindFeatureText = (element, key, apply, max = 220) => {
-    const update = (event) => {
-      state[key] = String(event.target.value).replace(/\s+/g, ' ').slice(0, max);
-      apply?.();
-      syncUrl();
-    };
-    element?.addEventListener('input', update);
-    element?.addEventListener('change', update);
-  };
-
-  bindFeatureText(els.ctrlOverrideHeadline, 'overrideHeadline', () => {
-    if (feature('override') && state.breaking) applyOverride();
-  });
-  bindFeatureText(els.ctrlOverrideSource, 'overrideSource', () => {
-    if (feature('override') && state.breaking) applyOverride();
-  });
-  bindFeatureText(els.ctrlOverrideSummary, 'overrideSummary', () => {
-    if (feature('override') && state.breaking) applyOverride();
-  });
-  bindFeatureText(els.ctrlOverrideTicker, 'overrideTicker', () => {
-    if (feature('override') && state.breaking) applyOverride();
-  });
-  els.ctrlBreaking?.addEventListener('change', (event) => setBreaking(event.target.checked));
-  els.ctrlPushOverride?.addEventListener('click', () => {
-    // Quick override always uses the Studio tab fields, even if a desk topic
-    // was live before, so the legacy single-banner flow stays predictable.
-    state.activeTopicId = '';
-    // Copy the current story into an empty headline before going on air, so the
-    // first read (including a restored override) always has copy.
-    if (!state.overrideHeadline.trim()) {
-      const story = state.stories[state.index] || state.stories[0];
-      if (story) state.overrideHeadline = cleanText(story.title).slice(0, 220);
-    }
-    if (!feature('override')) {
-      setFeature('override', true);
-      syncFeatureControls();
-      // Enabling the feature over a staged `obreak=1` link already puts the
-      // banner on air and reads it; do not start a second utterance.
-      if (state.breaking) return;
-    }
-    syncFeatureControls();
-    setBreaking(true);
-  });
-  els.ctrlClearOverride?.addEventListener('click', () => setBreaking(false));
-
-  // Override desk tabs, toolbar, and the enlarged media stage.
+  // Operator panel tabs. Broadcast and Voice & audio are separate so the
+  // language and voice controls are visible immediately, not buried in the
+  // long Studio column.
+  els.ctrlTabBroadcast?.addEventListener('click', () => setControlTab('broadcast'));
+  els.ctrlTabVoice?.addEventListener('click', () => setControlTab('voice'));
   els.ctrlTabStudio?.addEventListener('click', () => setControlTab('studio'));
   els.ctrlTabOverride?.addEventListener('click', () => setControlTab('override'));
   els.ctrlAddTopic?.addEventListener('click', addTopic);
@@ -4510,6 +5009,16 @@ function buildControls() {
     syncUrl();
     setStatus(state.storyHold ? `Story hold: ${state.storyHold}s` : 'Story hold: speech length');
   });
+
+  const bindFeatureText = (element, key, apply, max = 220) => {
+    const update = (event) => {
+      state[key] = String(event.target.value).replace(/\s+/g, ' ').slice(0, max);
+      apply?.();
+      syncUrl();
+    };
+    element?.addEventListener('input', update);
+    element?.addEventListener('change', update);
+  };
 
   bindFeatureText(els.ctrlBrandName, 'brandName', applyBrand, 40);
   bindFeatureText(els.ctrlBrandTag, 'brandTag', applyBrand, 80);
@@ -4612,6 +5121,7 @@ function buildControls() {
       syncUrl();
     });
   }
+  els.ctrlAnchorModel?.addEventListener('change', (event) => setAnchorModel(event.target.value));
   els.ctrlAuto?.addEventListener('change', (event) => {
     state.autoActions = event.target.checked;
     anchorCall('setAutoActions', state.autoActions);
@@ -4621,6 +5131,7 @@ function buildControls() {
   });
   els.ctrlAutoAdvance?.addEventListener('change', (event) => {
     state.autoAdvance = event.target.checked;
+    if (!state.autoAdvance) cancelOverrideReturn();
   });
   els.ctrlImages?.addEventListener('change', (event) => {
     state.images = event.target.checked;
@@ -4708,6 +5219,15 @@ function bindEvents() {
     // An autoplay-started broadcast may have had its music blocked; use the
     // first operator click as the gesture that lets it play.
     if (state.started && state.music && !state.paused && els.bgm?.paused) syncBgm();
+    const clicked = event.target instanceof Element ? event.target : null;
+    if (state.neuralBlocked && state.started && !state.paused && !clicked?.closest('#ctrlPlay')) {
+      // The studio voice hit the autoplay gate. This click is the gesture its
+      // AudioContext needs, so re-speak the interrupted sentence now.
+      state.neuralBlocked = false;
+      state.silent = false;
+      setDucking(true);
+      speakChunk(++state.token);
+    }
     // Arrange mode owns the stage; a click on a frame must never toggle the
     // operator panel back open.
     if (state.arranging) return;
@@ -4780,7 +5300,7 @@ async function init() {
   // is rehydrated from IndexedDB before the first paint of the override.
   if (state.activeTopicId && !topicById(state.activeTopicId)) state.activeTopicId = '';
   if (feature('override') && state.breaking && !activeTopic() &&
-      !hasLegacyOverrideCopy() && state.overrideTopics.length) {
+      state.overrideTopics.length) {
     state.activeTopicId = state.overrideTopics[0].id;
   }
   renderOverrideTopics();
@@ -4791,6 +5311,10 @@ async function init() {
   }
 
   if (els.headline) els.headline.textContent = strings().loading;
+
+  // Resolve the studio engine before the voice list so the picker can offer
+  // its female/male voices on the very first paint.
+  await initNeural();
 
   state.anchorPromise = mountAnchor();
   // Resolve the voice list alongside the news request. The picker should be

@@ -1318,6 +1318,7 @@ body[data-card-align="right"] .studio-wall-screen {
    responsive grid, while `hidden` still removes the inactive pane. */
 .ctrl-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   flex: 0 0 auto;
   padding: 10px 18px 0;

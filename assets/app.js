@@ -10,6 +10,10 @@ const AUTO_REFRESH_MS = 2 * 60 * 1000;
 const LANG_KEY = 'on.lang';
 const THEME_KEY = 'on.theme';
 const PREFS_KEY = 'on.player.preferences.v1';
+// Version 2 makes the on-device Ninada studio voice the default engine. The
+// key itself stays the same so existing readers keep their saved speeds and
+// device voices; only the engine choice is migrated once.
+const PREFS_VERSION = 2;
 
 // GitHub Pages (and any host without the Python proxy) serves pre-built
 // snapshots from data/news-*.json. `?static=1` forces this mode locally.
@@ -236,29 +240,39 @@ function writeStorage(key, value) {
 }
 
 function readPrefs() {
+  let parsed = {};
   try {
-    const parsed = JSON.parse(readStorage(PREFS_KEY, '{}'));
-    const rates = {};
-    const voices = {};
-    const engines = {};
-    for (const code of LANGUAGE_CODES) {
-      const rate = Number(parsed.rates?.[code]);
-      rates[code] = clamp(Number.isFinite(rate) && rate > 0 ? rate : 1, 0.7, 1.5);
-      voices[code] = typeof parsed.voices?.[code] === 'string' ? parsed.voices[code] : '';
-      engines[code] = parsed.engines?.[code] === 'offline' ? 'offline' : 'system';
-    }
-    return { autoNext: parsed.autoNext !== false, rates, voices, engines };
+    parsed = JSON.parse(readStorage(PREFS_KEY, '{}')) || {};
   } catch {
-    const rates = {};
-    const voices = {};
-    const engines = {};
-    for (const code of LANGUAGE_CODES) {
-      rates[code] = 1;
-      voices[code] = '';
-      engines[code] = 'system';
-    }
-    return { autoNext: true, rates, voices, engines };
+    parsed = {};
   }
+  const legacy = Number(parsed.version) || 1;
+  const rates = {};
+  const voices = {};
+  const engines = {};
+  for (const code of LANGUAGE_CODES) {
+    const rate = Number(parsed.rates?.[code]);
+    rates[code] = clamp(Number.isFinite(rate) && rate > 0 ? rate : 1, 0.7, 1.5);
+    voices[code] = typeof parsed.voices?.[code] === 'string' ? parsed.voices[code] : '';
+    if (legacy >= PREFS_VERSION) {
+      engines[code] = parsed.engines?.[code] === 'system' ? 'system' : 'ninada';
+    } else {
+      // One-time migration: the previous build defaulted to the device voice.
+      // Move every channel to the studio voice so existing readers hear the
+      // new engine. The migration runs once; from then on a "system" choice is
+      // saved and honoured.
+      engines[code] = 'ninada';
+    }
+  }
+  return {
+    version: PREFS_VERSION,
+    autoNext: parsed.autoNext !== false,
+    rates,
+    voices,
+    engines,
+    neuralVoice: parsed.neuralVoice === 'male' ? 'male' : 'female',
+    anchorModel: parsed.anchorModel === 'male' ? 'male' : 'female',
+  };
 }
 
 const prefs = readPrefs();
@@ -433,7 +447,7 @@ let manualLanguageChoice = false;
 
 const state = {
   lang: initialLanguage,
-  theme: readStorage(THEME_KEY, '') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+  theme: readStorage(THEME_KEY, '') || 'dark',
   data: {},
   loadedAt: {},
   sourceByLang: {},
@@ -459,12 +473,16 @@ const state = {
   rate: prefs.rates[initialLanguage] || 1,
   voiceByLang: { ...prefs.voices },
   engineByLang: { ...prefs.engines },
+  neuralVoice: prefs.neuralVoice,
+  anchorModel: prefs.anchorModel,
   voices: [],
   voiceCache: {},
   chunks: [],
   chunkIndex: 0,
+  anchorChunkIndex: 0,
   chunkCharsBefore: 0,
   speechTextLength: 0,
+  speechText: '',
   speechAvailable: 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
   loading: false,
   activeLoads: 0,
@@ -472,20 +490,21 @@ const state = {
   snapshotNoticeShown: false,
   requestSeq: 0,
   lastError: '',
-  offlineVoice: {
+  neural: {
     supported: null,
-    languages: null,
-    sizes: {},
     status: 'idle',
-    progress: 0,
-    language: '',
-    audio: null,
-    url: '',
+    tier: '',
+    loaded: 0,
+    total: 0,
+    cached: false,
+    fallback: false,
+    engine: null,
   },
 };
 
 const els = {
   header: $('.site-header'),
+  spineFill: $('#spineFill'),
   feedStatus: $('#feedStatus'),
   feedStatusText: $('#feedStatusText'),
   themeBtn: $('#themeBtn'),
@@ -536,6 +555,7 @@ const els = {
   playerSettings: $('#playerSettings'),
   closeSettingsBtn: $('#closeSettingsBtn'),
   voiceSelect: $('#voiceSelect'),
+  anchorModelSelect: $('#anchorModelSelect'),
   speedRange: $('#speedRange'),
   speedValue: $('#speedValue'),
   autoNextToggle: $('#autoNextToggle'),
@@ -559,6 +579,7 @@ const ANCHOR_AUTOSTART_KEY = 'on.anchor.autostart';
 let anchorApi = null;
 let anchorReady = false;
 let anchorAutoTried = false;
+let anchorModelRequest = 0;
 
 function anchorCall(method, ...args) {
   if (!anchorApi) return;
@@ -593,9 +614,24 @@ async function initAnchor() {
   if (location.protocol === 'file:') return;
   try {
     const module = await import(new URL('assets/anchor.js', document.baseURI).href);
-    anchorApi = await module.mountAnchor();
+    const initialModel = state.anchorModel;
+    anchorApi = await module.mountAnchor({
+      model: initialModel,
+      fallbackModel: initialModel === 'male' ? 'female' : '',
+    });
     anchorReady = Boolean(anchorApi?.isReady?.());
-    if (anchorReady) maybeAutoStartAnchor();
+    if (!anchorReady) {
+      anchorApi = null;
+      throw new Error('anchor-not-ready');
+    }
+    const mountedModel = normalizeAnchorModel(anchorApi.getModel?.());
+    if (mountedModel !== initialModel && state.anchorModel === initialModel) {
+      // The saved non-default model could not load; the female fallback did.
+      setReaderAnchorModel(mountedModel);
+      reportAnchorModelFailure();
+    }
+    if (state.anchorModel !== mountedModel) swapReaderAnchorModel(state.anchorModel);
+    maybeAutoStartAnchor();
   } catch {
     anchorApi = null;
     anchorReady = false;
@@ -614,8 +650,9 @@ function maybeAutoStartAnchor() {
   if (document.visibilityState !== 'visible') return;
   if (state.isSpeaking || state.isPaused) return;
   if (!state.speechAvailable) return;
-  // The offline engine downloads a large model and its audio needs a gesture.
-  if (state.engineByLang[state.lang] === 'offline') return;
+  // The studio voice needs a user gesture to start its AudioContext and
+  // downloads a model on first play, so it must never auto-start.
+  if (state.engineByLang[state.lang] !== 'system') return;
   if (!state.data[state.lang]?.articles?.length) return;
 
   anchorAutoTried = true;
@@ -642,7 +679,7 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   writeStorage(THEME_KEY, theme);
   const themeMeta = $('meta[name="theme-color"]');
-  if (themeMeta) themeMeta.setAttribute('content', theme === 'dark' ? '#11110f' : '#f4efe4');
+  if (themeMeta) themeMeta.setAttribute('content', theme === 'dark' ? '#05080f' : '#f4f0e6');
   els.themeBtn?.setAttribute('aria-label', theme === 'dark' ? t('switchToLight') : t('switchToDark'));
 }
 
@@ -704,6 +741,7 @@ function applyLanguage(language, { persist = true } = {}) {
   syncLanguageMenu();
   els.themeBtn?.setAttribute('aria-label', state.theme === 'dark' ? t('switchToLight') : t('switchToDark'));
   syncRateUI();
+  syncAnchorModelUI();
   populateVoiceSelect();
   renderOfflineVoice();
   syncPlayerUI();
@@ -1291,6 +1329,20 @@ function voiceDiagnosticMessage() {
 
 function populateVoiceSelect() {
   if (!els.voiceSelect) return;
+
+  // While the studio voice is the engine, the picker offers its two voices.
+  // Choosing either one keeps the neural engine active; the panel button below
+  // is the way back to the device voice.
+  if (neuralEnabled()) {
+    els.voiceSelect.disabled = false;
+    els.voiceSelect.innerHTML = `
+      <option value="neural:female" ${state.neuralVoice === 'female' ? 'selected' : ''}>${escapeHtml(t('voiceFemale'))}</option>
+      <option value="neural:male" ${state.neuralVoice === 'male' ? 'selected' : ''}>${escapeHtml(t('voiceMale'))}</option>`;
+    els.voiceHint.textContent = t('studioVoiceHint');
+    els.voiceHint.classList.remove('is-warning');
+    return;
+  }
+
   const voices = getVoicesForLanguage(state.lang);
   const savedUri = state.voiceByLang[state.lang];
   const selected = voices.find((voice) => voice.voiceURI === savedUri) || voices[0] || null;
@@ -1323,6 +1375,60 @@ function syncRateUI() {
   els.speedBtn.textContent = `${formatRate(state.rate)}×`;
 }
 
+function normalizeAnchorModel(value) {
+  return value === 'male' ? 'male' : 'female';
+}
+
+function syncAnchorModelUI() {
+  if (els.anchorModelSelect) els.anchorModelSelect.value = state.anchorModel;
+}
+
+function setReaderAnchorModel(model) {
+  state.anchorModel = model;
+  prefs.anchorModel = model;
+  savePrefs();
+  syncAnchorModelUI();
+}
+
+function reportAnchorModelFailure() {
+  showToast(t('anchorModelFailed'), 'warning', 6000);
+}
+
+async function swapReaderAnchorModel(model) {
+  const request = ++anchorModelRequest;
+  const api = anchorApi;
+  let ok = false;
+  try {
+    ok = await api.setModel(model);
+  } catch {
+    ok = false;
+  }
+  if (request !== anchorModelRequest) return false;
+  const active = normalizeAnchorModel(api.getModel?.());
+  if (ok && active === model) return true;
+  setReaderAnchorModel(active);
+  reportAnchorModelFailure();
+  return false;
+}
+
+function applyAnchorModel(value) {
+  const model = normalizeAnchorModel(value);
+  if (!anchorReady || !anchorApi) {
+    // The initial mount is still loading (or unavailable). Remember the
+    // preference and let initAnchor reconcile it once the anchor is ready.
+    anchorModelRequest += 1;
+    if (model !== state.anchorModel) setReaderAnchorModel(model);
+    else syncAnchorModelUI();
+    return;
+  }
+  if (model === state.anchorModel && anchorApi.getModel?.() === model) {
+    syncAnchorModelUI();
+    return;
+  }
+  setReaderAnchorModel(model);
+  swapReaderAnchorModel(model);
+}
+
 function formatRate(rate) {
   return Number.isInteger(rate) ? String(rate) : rate.toFixed(1);
 }
@@ -1331,10 +1437,13 @@ function savePrefs() {
   writeStorage(
     PREFS_KEY,
     JSON.stringify({
+      version: PREFS_VERSION,
       autoNext: state.autoNext,
       rates: prefs.rates,
       voices: state.voiceByLang,
       engines: state.engineByLang,
+      neuralVoice: state.neuralVoice,
+      anchorModel: state.anchorModel,
     })
   );
 }
@@ -1381,7 +1490,7 @@ function startArticle(article, index, playlist = null) {
   state.utteranceStarted = false;
   stopProgressTimer();
   if (state.speechAvailable) window.speechSynthesis.cancel();
-  releaseOfflineAudio();
+  stopNeuralAudio();
   anchorCall('stop');
   anchorCall('setLanguage', state.lang);
   anchorCall('showCta', false);
@@ -1397,8 +1506,10 @@ function startArticle(article, index, playlist = null) {
   state.elapsedMs = 0;
   state.progressStartedAt = 0;
   state.durationMs = estimateDurationMs(article, state.rate);
-  state.chunks = splitSpeechChunks(articleSpeechText(article));
+  state.speechText = articleSpeechText(article);
+  state.chunks = splitSpeechChunks(state.speechText);
   state.chunkIndex = 0;
+  state.anchorChunkIndex = 0;
   state.chunkCharsBefore = 0;
   state.speechTextLength = state.chunks.reduce((sum, chunk) => sum + chunk.length, 0) || 1;
   state.utterance = null;
@@ -1417,10 +1528,15 @@ function startArticle(article, index, playlist = null) {
 
 function speakChunk(token, retryWithoutVoice = false) {
   if (token !== state.token) return;
-  if (offlineEngineActive()) {
-    speakOfflineChunk(token);
+  if (neuralEnabled() && !retryWithoutVoice) {
+    speakNeuralArticle(token);
     return;
   }
+  speakChunkSystem(token, retryWithoutVoice);
+}
+
+function speakChunkSystem(token, retryWithoutVoice = false) {
+  if (token !== state.token) return;
   const chunk = state.chunks[state.chunkIndex];
   if (!chunk) {
     finishArticle(token);
@@ -1596,21 +1712,17 @@ function pausePlayback() {
       Math.max(0, performance.now() - state.progressStartedAt)
     );
   }
-  if (offlineEngineActive()) {
-    // Offline audio supports a reliable native pause.
-    state.offlineVoice.audio?.pause();
-  } else {
-    // speechSynthesis.pause() is unreliable: some engines keep speaking or
-    // never resume. Hard-cancel instead and re-speak the current chunk on
-    // resume. Bumping the token makes every pending callback inert.
-    state.token += 1;
-    clearStartWatchdog();
-    state.utteranceStarted = false;
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      /* ignore */
-    }
+  // Both engines cancel the current audio and re-speak the interrupted
+  // sentence on resume. speechSynthesis.pause() is unreliable, and stopping
+  // the studio worker keeps its model warm for the resume.
+  state.token += 1;
+  clearStartWatchdog();
+  state.utteranceStarted = false;
+  stopNeuralAudio();
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    /* ignore */
   }
   anchorCall('pause');
   state.isSpeaking = false;
@@ -1619,6 +1731,7 @@ function pausePlayback() {
   stopProgressTimer();
   syncPlayingClasses();
   syncPlayerUI();
+  renderOfflineVoice();
 }
 
 function resumePlayback() {
@@ -1628,17 +1741,14 @@ function resumePlayback() {
   anchorCall('resume');
   state.progressStartedAt = performance.now() - state.elapsedMs;
 
-  if (offlineEngineActive()) {
-    state.offlineVoice.audio?.play().catch(() => {});
-    state.isTtsLoading = false;
-    const chunk = state.chunks[state.chunkIndex];
-    if (chunk) anchorCall('startChunk', { text: chunk, lang: state.lang, rate: state.rate });
-    startProgressTimer(state.token);
+  if (neuralEnabled()) {
+    state.token += 1;
+    speakNeuralArticle(state.token);
   } else if (state.speechAvailable && state.chunks.length) {
     // Restart at the beginning of the chunk that was interrupted. Chunk
     // indexes are preserved by pausePlayback(), so no sentence is skipped.
     state.token += 1;
-    speakChunk(state.token);
+    speakChunkSystem(state.token);
   } else {
     startProgressTimer(state.token);
   }
@@ -1653,7 +1763,7 @@ function stopSpeech(showState = true) {
   state.utteranceStarted = false;
   anchorCall('stop');
   if (state.speechAvailable) window.speechSynthesis.cancel();
-  releaseOfflineAudio();
+  stopNeuralAudio();
   stopProgressTimer();
   state.isSpeaking = false;
   state.isPaused = false;
@@ -1664,6 +1774,7 @@ function stopSpeech(showState = true) {
   if (showState) {
     syncPlayingClasses();
     syncPlayerUI();
+    renderOfflineVoice();
     renderQueue();
   }
 }
@@ -1754,18 +1865,17 @@ function syncPlayerUI() {
   if (els.stopBtn) els.stopBtn.disabled = !state.current || (!state.isSpeaking && !state.isPaused);
   if (els.speedBtn) els.speedBtn.textContent = `${formatRate(state.rate)}×`;
 
-  const statusKey = offlineEngineActive() && state.isTtsLoading
-    ? 'offlineVoicePreparing'
-    : state.isSpeaking
-      ? 'reading'
-      : state.isPaused
-        ? 'paused'
-        : state.ended
-          ? 'finished'
-          : state.current
-            ? 'stopped'
-            : 'ready';
-  els.playerStateLabel.textContent = t(statusKey);
+  const statusKey = state.isSpeaking
+    ? 'reading'
+    : state.isPaused
+      ? 'paused'
+      : state.ended
+        ? 'finished'
+        : state.current
+          ? 'stopped'
+          : 'ready';
+  els.playerStateLabel.textContent =
+    state.isTtsLoading && neuralEnabled() ? neuralProgressLabel() : t(statusKey);
   els.playerSource.textContent = state.current?.source || t('newsroom');
   els.playerTitle.textContent = state.current?.title || t('playerIdleTitle');
 
@@ -1817,22 +1927,32 @@ function cycleRate() {
 }
 
 function applyVoice(uri) {
-  state.voiceByLang[state.lang] = uri;
-  prefs.voices[state.lang] = uri;
-  // Choosing a system voice is also a request to leave the offline engine.
+  const value = String(uri || '');
+  if (value.startsWith('neural:')) {
+    const voice = value.slice('neural:'.length) === 'male' ? 'male' : 'female';
+    state.neuralVoice = voice;
+    prefs.neuralVoice = voice;
+    savePrefs();
+    if (state.isSpeaking || state.isPaused) showToast(t('voiceNext'));
+    return;
+  }
+  state.voiceByLang[state.lang] = value;
+  prefs.voices[state.lang] = value;
+  // Choosing a device voice is also a request to leave the studio engine.
   state.engineByLang[state.lang] = 'system';
   savePrefs();
+  populateVoiceSelect();
   renderOfflineVoice();
   if (state.isSpeaking || state.isPaused) showToast(t('voiceNext'));
 }
 
 function testVoice() {
-  if (!state.speechAvailable) {
-    showToast(t('noSpeech'), 'error');
+  if (neuralEnabled()) {
+    testNeuralVoice();
     return;
   }
-  if (offlineEngineActive()) {
-    showToast(t('offlineVoiceActive'), 'info');
+  if (!state.speechAvailable) {
+    showToast(t('noSpeech'), 'error');
     return;
   }
   if (state.isSpeaking || state.isPaused) {
@@ -1862,284 +1982,364 @@ function testVoice() {
   window.speechSynthesis.speak(utterance);
 }
 
+async function testNeuralVoice() {
+  if (state.isSpeaking || state.isPaused) {
+    showToast(t('testBlocked'), 'warning');
+    return;
+  }
+
+  let mod;
+  try {
+    mod = await neuralModule();
+  } catch {
+    state.neural.supported = false;
+    renderOfflineVoice();
+    if (state.speechAvailable) testVoice();
+    else showToast(t('ttsError'), 'error', 7000);
+    return;
+  }
+
+  if (!mod.isSupported?.()) {
+    state.neural.supported = false;
+    renderOfflineVoice();
+    if (state.speechAvailable) testVoice();
+    else showToast(t('noSpeech'), 'error', 7000);
+    return;
+  }
+
+  if (els.testVoiceBtn) els.testVoiceBtn.disabled = true;
+  const phrase = t('testPhrase');
+  let started = false;
+  try {
+    const result = await mod.speak(phrase, {
+      lang: state.lang,
+      voice: state.neuralVoice,
+      rate: state.rate,
+      tier: state.neural.tier || (typeof mod.voiceTier === 'function' ? mod.voiceTier() : 'mobile'),
+      onProgress: (info) => {
+        state.neural.loaded = info.loaded || 0;
+        state.neural.total = info.total || 0;
+        if (els.offlineVoiceMeta) els.offlineVoiceMeta.textContent = neuralProgressLabel();
+      },
+      onReady: (engine) => {
+        state.neural.status = 'ready';
+        state.neural.engine = engine;
+        state.neural.fallback = Boolean(engine.fallback);
+        renderOfflineVoice();
+      },
+      onStart: () => {
+        started = true;
+        anchorCall('startChunk', { text: phrase, lang: state.lang, rate: state.rate });
+      },
+    });
+    if (started) anchorCall('finishChunk');
+    if (!result?.cancelled && state.neural.fallback) showToast(t('neuralFallback'), 'warning', 7000);
+  } catch {
+    if (started) anchorCall('finishChunk');
+    showToast(t('offlineVoiceFailed'), 'error', 7000);
+  } finally {
+    if (els.testVoiceBtn) els.testVoiceBtn.disabled = false;
+    renderOfflineVoice();
+  }
+}
+
 function openSettings(open) {
   const next = typeof open === 'boolean' ? open : els.playerSettings.hidden;
+  const wasOpen = !els.playerSettings.hidden;
   els.playerSettings.hidden = !next;
   els.settingsBtn.setAttribute('aria-expanded', String(next));
-  if (next) populateVoiceSelect();
+  if (next) {
+    populateVoiceSelect();
+    renderOfflineVoice();
+    els.closeSettingsBtn?.focus?.();
+  } else if (wasOpen && els.playerSettings.contains(document.activeElement)) {
+    els.settingsBtn?.focus?.();
+  }
 }
 
 /* --------------------------------------------------------------------------
-   Optional offline voice (MMS VITS via Transformers.js)
+   ON studio voice (Ninada WASM/ONNX)
    --------------------------------------------------------------------------
-   This is an opt-in fallback for devices with no usable system voice. The
-   model is ~38 MB, runs on WASM (single-threaded on GitHub Pages) and is much
-   slower than real time, so it is never the default engine.
+   The default engine. A 24 kHz neural voice runs inside a worker, streams PCM
+   through one AudioContext and downloads one model per language and device
+   tier on first play. When the CDN, the runtime or the model cannot load it
+   falls back to the device voice instead of leaving the channel silent.
    -------------------------------------------------------------------------- */
 
-const OFFLINE_MODULE_PATH = 'assets/offline-tts.js';
-let offlineModulePromise = null;
+const NEURAL_MODULE_PATH = 'assets/neural-tts.js';
+const NEURAL_BYTES_STUDIO = 28;
+const NEURAL_BYTES_MOBILE = 22;
+let neuralModulePromise = null;
+let neuralModuleRef = null;
 
-function offlineModule() {
+function neuralModule() {
   if (location.protocol === 'file:') {
-    return Promise.reject(new Error('offline-voice-unsupported'));
+    return Promise.reject(new Error('neural-unsupported'));
   }
-  if (!offlineModulePromise) {
-    const url = new URL(OFFLINE_MODULE_PATH, document.baseURI).href;
-    offlineModulePromise = import(url).catch((error) => {
-      offlineModulePromise = null;
-      throw error;
-    });
+  if (!neuralModulePromise) {
+    const url = new URL(NEURAL_MODULE_PATH, document.baseURI).href;
+    neuralModulePromise = import(url)
+      .then((mod) => {
+        neuralModuleRef = mod;
+        return mod;
+      })
+      .catch((error) => {
+        neuralModulePromise = null;
+        throw error;
+      });
   }
-  return offlineModulePromise;
+  return neuralModulePromise;
 }
 
-function offlineEngineActive() {
-  return Boolean(
-    state.offlineVoice.supported &&
-      state.engineByLang[state.lang] === 'offline' &&
-      state.offlineVoice.languages?.includes(state.lang)
-  );
+// The studio engine is the default on every channel. Once the module reports
+// that the browser cannot run it, channels quietly use the device voice.
+function neuralEnabled(language = state.lang) {
+  return state.engineByLang[language] !== 'system' && state.neural.supported !== false;
+}
+
+function neuralVoiceSize() {
+  return state.neural.tier === 'studio' ? NEURAL_BYTES_STUDIO : NEURAL_BYTES_MOBILE;
+}
+
+function neuralVoiceLabel(voice = state.neuralVoice) {
+  return voice === 'male' ? t('voiceMale') : t('voiceFemale');
 }
 
 function playbackAvailable() {
-  return state.speechAvailable || offlineEngineActive();
+  return neuralEnabled() || state.speechAvailable;
 }
 
-function offlineVoiceSize(language) {
-  const size = state.offlineVoice.sizes?.[language];
-  return size ? Math.round(size) : 38;
-}
-
-async function initOfflineVoice() {
+function stopNeuralAudio() {
   try {
-    const mod = await offlineModule();
-    state.offlineVoice.supported = Boolean(mod.isSupported?.());
-    state.offlineVoice.languages = Object.keys(mod.OFFLINE_VOICES || {});
-    state.offlineVoice.sizes = Object.fromEntries(
-      Object.entries(mod.OFFLINE_VOICES || {}).map(([code, voice]) => [code, voice.sizeMB])
-    );
+    neuralModuleRef?.stop?.();
   } catch {
-    state.offlineVoice.supported = false;
-    state.offlineVoice.languages = [];
-    state.offlineVoice.sizes = {};
+    /* ignore */
   }
+}
+
+async function initNeuralVoice() {
+  try {
+    const mod = await neuralModule();
+    state.neural.supported = Boolean(mod.isSupported?.());
+    state.neural.tier = typeof mod.voiceTier === 'function' ? mod.voiceTier() : 'mobile';
+  } catch {
+    state.neural.supported = false;
+  }
+  if (!playbackAvailable()) showToast(t('noSpeech'), 'error', 8000);
+  populateVoiceSelect();
   renderOfflineVoice();
   syncPlayerUI();
 }
 
+function neuralProgressLabel() {
+  if (!state.neural.total) return t('offlineVoicePreparing');
+  const loaded = (state.neural.loaded / 1e6).toFixed(1);
+  const total = (state.neural.total / 1e6).toFixed(1);
+  return t('neuralPreparingMb', { loaded, total });
+}
+
 function renderOfflineVoice() {
   if (!els.offlineVoicePanel || !els.offlineVoiceBtn) return;
-  const language = state.lang;
-  const active = state.engineByLang[language] === 'offline';
-  const busy =
-    state.offlineVoice.status === 'loading' && state.offlineVoice.language === language;
-  const percent = busy ? Math.round(state.offlineVoice.progress) : 0;
+  const active = neuralEnabled();
+  const busy = active && state.isTtsLoading && state.neural.total > 0;
 
   els.offlineVoicePanel.classList.toggle('is-active', active);
-  if (els.testVoiceBtn) els.testVoiceBtn.disabled = active;
 
-  if (state.offlineVoice.supported === false) {
+  if (state.neural.supported === false) {
     els.offlineVoiceBtn.disabled = true;
     els.offlineVoiceBtnLabel.textContent = t('offlineVoiceUnsupported');
     els.offlineVoiceMeta.textContent = '';
     return;
   }
 
-  if (state.offlineVoice.supported === null) {
+  if (state.neural.supported === null) {
     els.offlineVoiceBtn.disabled = true;
     els.offlineVoiceBtnLabel.textContent = t('offlineVoiceDownload');
     els.offlineVoiceMeta.textContent = '';
     return;
   }
 
-  if (!state.offlineVoice.languages.includes(language)) {
-    els.offlineVoiceBtn.disabled = true;
-    els.offlineVoiceBtnLabel.textContent = t('offlineVoiceMissing');
-    els.offlineVoiceMeta.textContent = '';
+  if (!active) {
+    els.offlineVoiceBtn.disabled = false;
+    els.offlineVoiceBtnLabel.textContent = t('offlineVoiceDownload');
+    els.offlineVoiceMeta.textContent = t('offlineVoiceSize', { size: neuralVoiceSize() });
     return;
   }
 
-  els.offlineVoiceBtn.disabled = busy;
   if (busy) {
-    els.offlineVoiceBtnLabel.textContent = t('offlineVoiceDownloading', { percent });
-    els.offlineVoiceMeta.textContent = t('offlineVoiceSize', {
-      size: offlineVoiceSize(language),
-    });
+    els.offlineVoiceBtn.disabled = true;
+    els.offlineVoiceBtnLabel.textContent = neuralProgressLabel();
+    els.offlineVoiceMeta.textContent = t('offlineVoiceSize', { size: neuralVoiceSize() });
     return;
   }
 
-  els.offlineVoiceBtnLabel.textContent = active ? t('useSystemVoice') : t('offlineVoiceDownload');
-  els.offlineVoiceMeta.textContent = active
-    ? t('offlineVoiceActive')
-    : t('offlineVoiceSize', { size: offlineVoiceSize(language) });
+  // Without a device voice there is nothing to switch back to.
+  els.offlineVoiceBtn.disabled = !state.speechAvailable;
+  els.offlineVoiceBtnLabel.textContent = t('useSystemVoice');
+  els.offlineVoiceMeta.textContent = state.neural.fallback
+    ? t('neuralFallback')
+    : t('offlineVoiceActive', { voice: neuralVoiceLabel() });
 }
 
 function setEngine(engine) {
-  state.engineByLang[state.lang] = engine;
+  state.engineByLang[state.lang] = engine === 'system' ? 'system' : 'ninada';
   savePrefs();
+  populateVoiceSelect();
   renderOfflineVoice();
   syncPlayerUI();
 }
 
-async function toggleOfflineVoice() {
+function toggleOfflineVoice() {
   const language = state.lang;
-  if (state.engineByLang[language] === 'offline') {
+  const active = neuralEnabled(language);
+
+  if (active) {
+    if (!state.speechAvailable) {
+      showToast(t('ttsNoVoices'), 'warning', 6000);
+      return;
+    }
     if (state.isSpeaking || state.isPaused) stopSpeech();
     setEngine('system');
     showToast(t('voiceNext'));
     return;
   }
-  if (state.offlineVoice.status === 'loading') return;
+
+  if (state.neural.supported === false) {
+    showToast(t('offlineVoiceUnsupported'), 'warning', 6000);
+    return;
+  }
 
   if (state.isSpeaking || state.isPaused) stopSpeech();
-
-  state.offlineVoice.status = 'loading';
-  state.offlineVoice.language = language;
-  state.offlineVoice.progress = 0;
-  renderOfflineVoice();
-
-  try {
-    const mod = await offlineModule();
-    await mod.loadVoice(language, ({ percent }) => {
-      if (state.offlineVoice.language !== language) return;
-      state.offlineVoice.progress = percent || 0;
-      renderOfflineVoice();
-    });
-    if (!state.offlineVoice.languages.includes(language)) {
-      state.offlineVoice.languages.push(language);
-    }
-    state.offlineVoice.status = 'ready';
-    state.engineByLang[language] = 'offline';
-    savePrefs();
-    showToast(t('offlineVoiceReady'), 'info', 5000);
-  } catch {
-    state.offlineVoice.status = 'error';
-    showToast(t('offlineVoiceFailed'), 'error', 8000);
-  } finally {
-    state.offlineVoice.language = '';
-    renderOfflineVoice();
-    syncPlayerUI();
-  }
+  setEngine('ninada');
+  showToast(t('studioVoiceHint'), 'info', 5200);
 }
 
-function offlineAudio() {
-  if (!state.offlineVoice.audio) {
-    const audio = new Audio();
-    audio.preload = 'auto';
-    state.offlineVoice.audio = audio;
-  }
-  return state.offlineVoice.audio;
-}
-
-function releaseOfflineAudio() {
-  const audio = state.offlineVoice.audio;
-  if (audio) {
-    audio.onended = null;
-    audio.onerror = null;
-    audio.ontimeupdate = null;
-    audio.onloadedmetadata = null;
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
-  }
-  if (state.offlineVoice.url) {
-    URL.revokeObjectURL(state.offlineVoice.url);
-    state.offlineVoice.url = '';
-  }
-}
-
-async function speakOfflineChunk(token) {
+async function speakNeuralArticle(token) {
   if (token !== state.token) return;
-  const chunk = state.chunks[state.chunkIndex];
-  if (!chunk) {
+  const anchorStart = Math.min(state.chunkIndex, state.chunks.length);
+  const remaining = state.chunks.slice(anchorStart).join(' ').trim();
+  if (!remaining) {
     finishArticle(token);
     return;
   }
 
-  const charsBefore = state.chunkCharsBefore;
-  const totalChars = state.speechTextLength || 1;
-
   state.isTtsLoading = true;
+  state.isSpeaking = false;
+  state.isPaused = false;
+  state.neural.loaded = 0;
+  state.neural.total = 0;
+  state.neural.cached = false;
   syncPlayingClasses();
   syncPlayerUI();
+  renderOfflineVoice();
 
-  let result;
+  let mod;
   try {
-    const mod = await offlineModule();
-    result = await mod.synthesize(state.lang, chunk);
+    mod = await neuralModule();
   } catch {
+    // The engine module itself could not load (neither the CDN nor the
+    // vendored copy). Use the device voice for the rest of this visit; the
+    // saved engine preference is left alone for the next reload.
+    state.neural.supported = false;
     if (token !== state.token) return;
-    handleSpeechFailure(token, 'offline-failed');
-    return;
-  }
-
-  if (token !== state.token) {
-    URL.revokeObjectURL(result.url);
-    return;
-  }
-
-  const audio = offlineAudio();
-  releaseOfflineAudio();
-  state.offlineVoice.url = result.url;
-  audio.src = result.url;
-  audio.playbackRate = clamp(state.rate, 0.7, 1.5);
-
-  audio.onloadedmetadata = () => {
-    if (token !== state.token) return;
-    state.isTtsLoading = false;
-    syncPlayerUI();
-  };
-
-  audio.ontimeupdate = () => {
-    if (token !== state.token || !audio.duration) return;
-    const ratio = clamp(
-      (charsBefore + chunk.length * (audio.currentTime / audio.duration)) / totalChars,
-      0,
-      0.99
-    );
-    anchorCall('syncProgress', audio.duration ? audio.currentTime / audio.duration : 0);
-    state.progress = ratio;
-    state.elapsedMs = ratio * state.durationMs;
-    updateProgressUI();
-  };
-
-  audio.onended = () => {
-    if (token !== state.token) return;
-    anchorCall('finishChunk');
-    state.chunkCharsBefore += chunk.length;
-    state.chunkIndex += 1;
-    if (state.chunkIndex < state.chunks.length) speakOfflineChunk(token);
-    else finishArticle(token);
-  };
-
-  audio.onerror = () => {
-    if (token !== state.token) return;
-    anchorCall('stop');
-    handleSpeechFailure(token, 'offline-failed');
-  };
-
-  // The operator may pause while the offline voice is still synthesizing.
-  // Keep the prepared audio queued; resumePlayback() starts it.
-  if (state.isPaused) return;
-
-  try {
-    await audio.play();
-  } catch {
-    if (token !== state.token) return;
-    handleSpeechFailure(token, 'not-allowed');
+    if (state.speechAvailable) {
+      showToast(t('neuralFallbackSystem'), 'warning', 7000);
+      renderOfflineVoice();
+      speakChunkSystem(token);
+    } else {
+      handleSpeechFailure(token, 'neural-failed');
+    }
     return;
   }
 
   if (token !== state.token) return;
-  state.isTtsLoading = false;
-  state.isSpeaking = true;
-  state.isPaused = false;
-  state.progressStartedAt = performance.now() - state.elapsedMs;
-  anchorCall('startChunk', { text: chunk, lang: state.lang, rate: state.rate });
-  anchorCall('showCta', false);
-  syncPlayingClasses();
-  syncPlayerUI();
+  if (!mod.isSupported?.()) {
+    state.neural.supported = false;
+    state.isTtsLoading = false;
+    renderOfflineVoice();
+    if (state.speechAvailable) {
+      showToast(t('neuralFallbackSystem'), 'warning', 7000);
+      speakChunkSystem(token);
+    } else {
+      handleSpeechFailure(token, 'unsupported');
+    }
+    return;
+  }
+
+  state.neural.status = 'loading';
+  state.neural.tier = typeof mod.voiceTier === 'function' ? mod.voiceTier() : 'mobile';
+
+  try {
+    const result = await mod.speak(remaining, {
+      lang: state.lang,
+      voice: state.neuralVoice,
+      rate: state.rate,
+      tier: state.neural.tier,
+      onProgress: (info) => {
+        if (token !== state.token) return;
+        state.neural.loaded = info.loaded || 0;
+        state.neural.total = info.total || 0;
+        state.neural.cached = Boolean(info.cached);
+        renderOfflineVoice();
+        syncPlayerUI();
+      },
+      onReady: (engine) => {
+        if (token !== state.token) return;
+        state.neural.status = 'ready';
+        state.neural.engine = engine;
+        state.neural.fallback = Boolean(engine.fallback);
+        // Keep the loading state until audio actually starts; creating the
+        // ONNX session can take a moment after the model is ready.
+        renderOfflineVoice();
+        syncPlayerUI();
+        if (engine.fallback) showToast(t('neuralFallback'), 'warning', 7000);
+      },
+      onStart: () => {
+        if (token !== state.token) return;
+        state.isTtsLoading = false;
+        state.isSpeaking = true;
+        state.isPaused = false;
+        state.progressStartedAt = performance.now() - state.elapsedMs;
+        const chunkText = state.chunks[state.chunkIndex] || remaining;
+        anchorCall('startChunk', { text: chunkText, lang: state.lang, rate: state.rate });
+        anchorCall('showCta', false);
+        startProgressTimer(token);
+        syncPlayingClasses();
+        syncPlayerUI();
+        // Switch the panel from "about N MB" to the active voice now that the
+        // download is finished and audio is actually playing.
+        renderOfflineVoice();
+      },
+      onClause: (clause) => {
+        if (token !== state.token) return;
+        const count = Number(clause?.count) || 0;
+        if (!count) return;
+        const span = Math.max(1, state.chunks.length - anchorStart);
+        const offset = Math.min(span - 1, Math.max(0, Math.floor((clause.index / count) * span)));
+        const target = anchorStart + offset;
+        if (target === state.anchorChunkIndex) return;
+        state.anchorChunkIndex = target;
+        state.chunkIndex = target;
+        anchorCall('finishChunk');
+        anchorCall('startChunk', {
+          text: state.chunks[target] || '',
+          lang: state.lang,
+          rate: state.rate,
+        });
+      },
+    });
+
+    if (token !== state.token || result?.cancelled) return;
+    finishArticle(token);
+  } catch (error) {
+    if (token !== state.token) return;
+    const reason = String(error?.message || '');
+    if (reason === 'tts-unsupported' && state.speechAvailable) {
+      speakChunkSystem(token);
+      return;
+    }
+    handleSpeechFailure(token, reason === 'not-allowed' ? 'not-allowed' : 'neural-failed');
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -2219,6 +2419,7 @@ function bindEvents() {
   els.settingsBtn?.addEventListener('click', () => openSettings());
   els.closeSettingsBtn?.addEventListener('click', () => openSettings(false));
   els.voiceSelect?.addEventListener('change', () => applyVoice(els.voiceSelect.value));
+  els.anchorModelSelect?.addEventListener('change', () => applyAnchorModel(els.anchorModelSelect.value));
   els.speedRange?.addEventListener('input', () => {
     if (els.speedValue) els.speedValue.textContent = `${formatRate(Number(els.speedRange.value))}×`;
   });
@@ -2290,13 +2491,18 @@ function bindEvents() {
     $('#stories')?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' });
   });
 
-  window.addEventListener(
-    'scroll',
-    () => {
-      els.header?.classList.toggle('is-scrolled', window.scrollY > 8);
-    },
-    { passive: true }
-  );
+  const updateScrollState = () => {
+    els.header?.classList.toggle('is-scrolled', window.scrollY > 8);
+    if (els.spineFill) {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const ratio = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      els.spineFill.style.transform = `scaleY(${ratio.toFixed(4)})`;
+    }
+  };
+
+  window.addEventListener('scroll', updateScrollState, { passive: true });
+  window.addEventListener('resize', updateScrollState, { passive: true });
+  updateScrollState();
 
   document.addEventListener('click', (event) => {
     if (!els.playerSettings || els.playerSettings.hidden) return;
@@ -2308,6 +2514,10 @@ function bindEvents() {
     if (event.key === 'Escape' && els.langMenu && !els.langMenu.hidden) {
       setLanguageMenuOpen(false);
       els.langToggle?.focus();
+    }
+    if (event.key === 'Escape' && els.playerSettings && !els.playerSettings.hidden) {
+      openSettings(false);
+      return;
     }
     const tag = event.target.tagName;
     if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A'].includes(tag)) return;
@@ -2342,7 +2552,7 @@ async function init() {
   applyTheme(state.theme);
   applyLanguage(state.lang, { persist: false });
   bindEvents();
-  initOfflineVoice();
+  initNeuralVoice();
   initAnchor();
 
   if (state.speechAvailable) {
@@ -2355,8 +2565,6 @@ async function init() {
       refreshVoices();
       if (!state.voices.length) populateVoiceSelect();
     }, 3000);
-  } else {
-    showToast(t('noSpeech'), 'error', 8000);
   }
 
   renderLoadingState();

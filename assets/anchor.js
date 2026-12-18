@@ -1,8 +1,9 @@
 /* ==========================================================================
    ON — 3D news anchor
    --------------------------------------------------------------------------
-   Loads assets/model.glb (a rigged Ready Player Me-style avatar with ARKit
-   blendshapes) and animates it procedurally:
+   Loads assets/female_model.glb by default (or assets/male_model.glb when
+   selected), rigged Ready Player Me-style avatars with ARKit blendshapes,
+   and animates them procedurally:
 
    - lip sync from the spoken text, using jawOpen/mouthClose/mouthFunnel and
      friends, resynced by speech boundary events;
@@ -17,7 +18,11 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/+esm';
 import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js/+esm';
 
-const MODEL_URL = new URL('model.glb', import.meta.url).href;
+const DEFAULT_MODEL = 'female';
+const MODEL_URLS = {
+  female: new URL('female_model.glb', import.meta.url).href,
+  male: new URL('male_model.glb', import.meta.url).href,
+};
 const UP = new THREE.Vector3(0, 1, 0);
 const TAU = Math.PI * 2;
 
@@ -317,6 +322,10 @@ let model = null;
 let mounted = false;
 let ready = false;
 let disposed = false;
+let modelName = DEFAULT_MODEL;
+let loadedModel = '';
+let pendingModelName = '';
+let modelRequest = 0;
 
 const bones = {};
 const restLocal = {};
@@ -426,9 +435,15 @@ function aimBone(name, targetWorld) {
    Mounting
    -------------------------------------------------------------------------- */
 
-export async function mountAnchor() {
+export async function mountAnchor(options = {}) {
   if (mounted) return api;
   mounted = true;
+  const requestedModel = MODEL_URLS[options?.model] ? options.model : DEFAULT_MODEL;
+  const fallbackModel =
+    MODEL_URLS[options?.fallbackModel] && options.fallbackModel !== requestedModel
+      ? options.fallbackModel
+      : '';
+  modelName = requestedModel;
 
   stage = document.getElementById('anchorStage');
   canvas = document.getElementById('anchorCanvas');
@@ -445,10 +460,29 @@ export async function mountAnchor() {
   resize();
 
   if (loaderEl) loaderEl.hidden = false;
-  if (loaderText) loaderText.hidden = false;
+  if (loaderText) {
+    loaderText.hidden = false;
+    delete loaderText.dataset.base;
+  }
 
+  let loadName = requestedModel;
   try {
-    await loadModel();
+    await initEnvironment();
+    let loaded;
+    try {
+      loaded = await loadGltf(loadName, updateLoaderProgress);
+    } catch (error) {
+      // The caller can offer the default model as a graceful fallback when a
+      // saved/requested non-default model is missing or corrupt.
+      if (!fallbackModel) throw error;
+      loadName = fallbackModel;
+      if (loaderText) delete loaderText.dataset.base;
+      loaded = await loadGltf(loadName, updateLoaderProgress);
+    }
+    modelName = loadName;
+    activateModel(loaded.scene, loaded.rig);
+    loadedModel = loadName;
+    setBaseMorphs();
   } catch (error) {
     cleanup();
     throw error;
@@ -463,6 +497,14 @@ export async function mountAnchor() {
   resize();
 
   renderer.setAnimationLoop(tick);
+
+  if (pendingModelName && pendingModelName !== loadedModel) {
+    const pending = pendingModelName;
+    pendingModelName = '';
+    setModel(pending);
+  } else {
+    pendingModelName = '';
+  }
 
   if (new URLSearchParams(location.search).has('anchorDebug')) {
     // Small inspection hook for development and automated checks.
@@ -583,7 +625,7 @@ function initRenderer() {
   }
 }
 
-async function loadModel() {
+async function initEnvironment() {
   // Optional studio environment. If this import fails the directional lights
   // still give a usable result.
   try {
@@ -596,22 +638,35 @@ async function loadModel() {
   } catch {
     /* environment is a nice-to-have */
   }
+}
 
+function updateLoaderProgress(event) {
+  if (!loaderText || !event || (loaderEl && loaderEl.hidden)) return;
+  if (event.lengthComputable && event.total) {
+    const percent = Math.round((event.loaded / event.total) * 100);
+    const currentBase = loaderText.textContent.replace(/\s+\d+%$/, '');
+    const base = loaderText.dataset.base && currentBase.startsWith(loaderText.dataset.base)
+      ? loaderText.dataset.base
+      : currentBase;
+    loaderText.dataset.base = base;
+    loaderText.textContent = `${base} ${percent}%`;
+  }
+}
+
+async function loadGltf(name, onProgress) {
+  const url = MODEL_URLS[name];
+  if (!url) throw new Error('anchor-model-unknown');
   const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync(MODEL_URL, (event) => {
-    if (!loaderText || !event) return;
-    if (event.lengthComputable && event.total) {
-      const percent = Math.round((event.loaded / event.total) * 100);
-      const base = loaderText.dataset.base || loaderText.textContent.replace(/\s+\d+%$/, '');
-      loaderText.dataset.base = base;
-      loaderText.textContent = `${base} ${percent}%`;
-    }
-  });
+  const gltf = await loader.loadAsync(url, onProgress);
+  return { scene: gltf.scene, rig: buildRig(gltf.scene) };
+}
 
-  model = gltf.scene;
-  model.traverse((object) => {
+function buildRig(root) {
+  const nextBones = {};
+  const nextMorphEntries = new Map();
+  root.traverse((object) => {
     if (object.isBone) {
-      bones[object.name] = object;
+      nextBones[object.name] = object;
     }
     if (object.isMesh) {
       object.frustumCulled = false;
@@ -627,18 +682,32 @@ async function loadModel() {
       }
       if (object.morphTargetDictionary && object.morphTargetInfluences) {
         for (const [name, index] of Object.entries(object.morphTargetDictionary)) {
-          if (!morphEntries.has(name)) morphEntries.set(name, []);
-          morphEntries.get(name).push({ mesh: object, index });
+          if (!nextMorphEntries.has(name)) nextMorphEntries.set(name, []);
+          nextMorphEntries.get(name).push({ mesh: object, index });
           object.morphTargetInfluences[index] = 0;
         }
       }
     }
   });
+  return { bones: nextBones, morphEntries: nextMorphEntries };
+}
 
-  scene.add(model);
-  model.updateMatrixWorld(true);
-  addGroundShadow();
+function disposeModel(root) {
+  root.traverse((object) => {
+    if (!object.isMesh) return;
+    object.geometry?.dispose();
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      if (!material) continue;
+      for (const value of Object.values(material)) {
+        if (value && value.isTexture) value.dispose();
+      }
+      material.dispose();
+    }
+  });
+}
 
+function recordRestPose() {
   // Record the bind pose for every bone we animate.
   for (const name of [...TORSO_BONES, ...ARM_BONES, ...EYE_BONES, ...LEG_BONES]) {
     const bone = bones[name];
@@ -648,14 +717,9 @@ async function loadModel() {
     restWorldQ[name] = tmpQuat.clone();
     restWorldDir[name] = new THREE.Vector3(0, 1, 0).applyQuaternion(tmpQuat).normalize();
   }
+}
 
-  for (const name of ARM_BONES) {
-    currentDir[name] = restWorldDir[name]?.clone() || new THREE.Vector3(0, -1, 0);
-  }
-  for (const name of LEG_BONES) {
-    legDir[name] = restWorldDir[name]?.clone() || new THREE.Vector3(0, -1, 0);
-  }
-
+function applyFingerCurls() {
   // Relax the fingers from the T-pose. The curl is static; the gesture system
   // only moves the wrist and arm bones.
   for (const name of FINGER_BONES) {
@@ -667,9 +731,103 @@ async function loadModel() {
     const curl = isThumb ? 0.06 : 0.1 + (joint === 2 ? 0.12 : joint === 3 ? 0.08 : 0.03);
     offsetBone(name, curl, 0, 0);
   }
+}
 
-  // A warm, camera-ready expression.
-  setBaseMorphs();
+function activateModel(root, rig) {
+  const previous = model;
+  const previousX = previous ? previous.position.x : 0;
+  const previousY = previous ? previous.position.y : 0;
+  const previousScale = previous ? previous.scale.x : 1;
+
+  const previousArmDirs = {};
+  for (const name of ARM_BONES) {
+    if (currentDir[name]) previousArmDirs[name] = currentDir[name].clone();
+  }
+  const previousLegDirs = {};
+  for (const name of LEG_BONES) {
+    if (legDir[name]) previousLegDirs[name] = legDir[name].clone();
+  }
+
+  if (previous) {
+    scene.remove(previous);
+    disposeModel(previous);
+  }
+
+  for (const key of Object.keys(bones)) delete bones[key];
+  Object.assign(bones, rig.bones);
+  morphEntries.clear();
+  for (const [name, entries] of rig.morphEntries) morphEntries.set(name, entries);
+  for (const map of [restLocal, restWorldDir, restWorldQ, currentDir, legDir]) {
+    for (const key of Object.keys(map)) delete map[key];
+  }
+
+  model = root;
+  model.position.x = previousX;
+  model.position.y = previousY;
+  model.scale.setScalar(previousScale || 1);
+  scene.add(model);
+  model.updateMatrixWorld(true);
+
+  recordRestPose();
+
+  // Keep the current gesture/locomotion targets across the swap where the
+  // new skeleton has the same bone; otherwise fall back to its bind pose.
+  for (const name of ARM_BONES) {
+    currentDir[name] = previousArmDirs[name]?.clone()
+      || restWorldDir[name]?.clone()
+      || new THREE.Vector3(0, -1, 0);
+  }
+  for (const name of LEG_BONES) {
+    legDir[name] = previousLegDirs[name]?.clone()
+      || restWorldDir[name]?.clone()
+      || new THREE.Vector3(0, -1, 0);
+  }
+
+  applyFingerCurls();
+
+  // Push the live expression/mouth weights onto the new meshes immediately.
+  for (const [name, entries] of morphEntries) {
+    const value = morphCurrent.get(name) || 0;
+    for (const { mesh, index } of entries) mesh.morphTargetInfluences[index] = value;
+  }
+
+  if (!shadow) addGroundShadow();
+  applyPose();
+}
+
+export async function setModel(name) {
+  if (!MODEL_URLS[name]) return false;
+  modelName = name;
+  if (!mounted || !ready) {
+    pendingModelName = name;
+    return false;
+  }
+  const request = ++modelRequest;
+  if (name === loadedModel) {
+    pendingModelName = '';
+    return true;
+  }
+  try {
+    const loaded = await loadGltf(name);
+    if (request !== modelRequest) {
+      disposeModel(loaded.scene);
+      return false;
+    }
+    activateModel(loaded.scene, loaded.rig);
+    loadedModel = name;
+    pendingModelName = '';
+    return true;
+  } catch {
+    if (request === modelRequest) {
+      modelName = loadedModel || DEFAULT_MODEL;
+      pendingModelName = '';
+    }
+    return false;
+  }
+}
+
+export function getModel() {
+  return loadedModel || modelName;
 }
 
 function setBaseMorphs() {
@@ -1388,6 +1546,8 @@ export function isReady() {
 
 const api = {
   mount: mountAnchor,
+  setModel,
+  getModel,
   startChunk,
   syncChar,
   syncProgress,
