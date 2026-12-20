@@ -431,6 +431,17 @@ function splitSpeechChunks(text) {
   return normalized ? [normalized] : [];
 }
 
+function chunkIndexAtOffset(offset) {
+  const chunks = state.chunks;
+  let cursor = 0;
+  for (let i = 0; i < chunks.length; i += 1) {
+    const end = cursor + chunks[i].length;
+    if (offset < end) return i;
+    cursor = end + 1;
+  }
+  return chunks.length ? chunks.length - 1 : 0;
+}
+
 function estimateMinutes(article) {
   return Math.max(1, Math.round(estimateDurationMs(article) / 60000));
 }
@@ -479,7 +490,13 @@ const state = {
   voiceCache: {},
   chunks: [],
   chunkIndex: 0,
-  anchorChunkIndex: 0,
+  // Neural speech streams worker-side sentence groups, which can differ from
+  // the reader's coarse chunks. These track the absolute position in
+  // speechText so pause/resume replays only the group that was audible.
+  neuralResumeOffset: 0,
+  neuralCursor: 0,
+  neuralSentence: '',
+  neuralAnchorSentence: '',
   chunkCharsBefore: 0,
   speechTextLength: 0,
   speechText: '',
@@ -620,6 +637,12 @@ async function initAnchor() {
       fallbackModel: initialModel === 'male' ? 'female' : '',
     });
     anchorReady = Boolean(anchorApi?.isReady?.());
+    // Playback may have started while the 3D anchor was still loading, in
+    // which case the earlier render-rate calls had nothing to talk to yet.
+    anchorCall(
+      'setRenderRate',
+      state.isTtsLoading ? 10 : state.isSpeaking ? 30 : 0
+    );
     if (!anchorReady) {
       anchorApi = null;
       throw new Error('anchor-not-ready');
@@ -648,7 +671,7 @@ function maybeAutoStartAnchor() {
     /* private mode */
   }
   if (document.visibilityState !== 'visible') return;
-  if (state.isSpeaking || state.isPaused) return;
+  if (state.isSpeaking || state.isPaused || state.isTtsLoading) return;
   if (!state.speechAvailable) return;
   // The studio voice needs a user gesture to start its AudioContext and
   // downloads a model on first play, so it must never auto-start.
@@ -663,7 +686,7 @@ function maybeAutoStartAnchor() {
   }
 
   window.setTimeout(() => {
-    if (state.isSpeaking || state.isPaused) return;
+    if (state.isSpeaking || state.isPaused || state.isTtsLoading) return;
     const articles = getArticles();
     if (!articles.length) return;
     startArticle(articles[0], 0, articles);
@@ -1509,7 +1532,10 @@ function startArticle(article, index, playlist = null) {
   state.speechText = articleSpeechText(article);
   state.chunks = splitSpeechChunks(state.speechText);
   state.chunkIndex = 0;
-  state.anchorChunkIndex = 0;
+  state.neuralResumeOffset = 0;
+  state.neuralCursor = 0;
+  state.neuralSentence = '';
+  state.neuralAnchorSentence = '';
   state.chunkCharsBefore = 0;
   state.speechTextLength = state.chunks.reduce((sum, chunk) => sum + chunk.length, 0) || 1;
   state.utterance = null;
@@ -1537,6 +1563,7 @@ function speakChunk(token, retryWithoutVoice = false) {
 
 function speakChunkSystem(token, retryWithoutVoice = false) {
   if (token !== state.token) return;
+  anchorCall('setRenderRate', 0);
   const chunk = state.chunks[state.chunkIndex];
   if (!chunk) {
     finishArticle(token);
@@ -1632,12 +1659,17 @@ function finishArticle(token) {
   if (token !== state.token) return;
   clearStartWatchdog();
   anchorCall('stop');
+  anchorCall('setRenderRate', 0);
   stopProgressTimer();
   state.isTtsLoading = false;
   state.isSpeaking = false;
   state.isPaused = false;
   state.progress = 1;
   state.elapsedMs = state.durationMs;
+  state.neuralResumeOffset = 0;
+  state.neuralCursor = 0;
+  state.neuralSentence = '';
+  state.neuralAnchorSentence = '';
   updateProgressUI();
 
   const canAdvance = state.autoNext && state.index + 1 < state.queue.length;
@@ -1662,12 +1694,17 @@ function handleSpeechFailure(token, reason) {
   if (token !== state.token) return;
   clearStartWatchdog();
   anchorCall('stop');
+  anchorCall('setRenderRate', 0);
   stopProgressTimer();
   state.isTtsLoading = false;
   state.isSpeaking = false;
   state.isPaused = false;
   state.progress = 0;
   state.elapsedMs = 0;
+  state.neuralResumeOffset = 0;
+  state.neuralCursor = 0;
+  state.neuralSentence = '';
+  state.neuralAnchorSentence = '';
   syncPlayingClasses();
   syncPlayerUI();
   // Offer the anchor's play chip so the visitor can retry with a gesture.
@@ -1682,7 +1719,7 @@ function togglePlayback() {
     showToast(t('noSpeech'), 'error', 6000);
     return;
   }
-  if (state.isSpeaking) {
+  if (state.isSpeaking || state.isTtsLoading) {
     pausePlayback();
     return;
   }
@@ -1705,8 +1742,11 @@ function togglePlayback() {
 }
 
 function pausePlayback() {
-  if (!state.isSpeaking) return;
-  if (state.progressStartedAt) {
+  if (!state.isSpeaking && !state.isTtsLoading) return;
+  // Only count elapsed playback time while audio is actually running. During
+  // model/sentence loading there is no active clock yet; keep the paused
+  // progress where it was so resume restarts the interrupted sentence.
+  if (state.isSpeaking && state.progressStartedAt) {
     state.elapsedMs = Math.min(
       state.durationMs,
       Math.max(0, performance.now() - state.progressStartedAt)
@@ -1725,6 +1765,7 @@ function pausePlayback() {
     /* ignore */
   }
   anchorCall('pause');
+  anchorCall('setRenderRate', 0);
   state.isSpeaking = false;
   state.isPaused = true;
   state.isTtsLoading = false;
@@ -1762,6 +1803,7 @@ function stopSpeech(showState = true) {
   clearStartWatchdog();
   state.utteranceStarted = false;
   anchorCall('stop');
+  anchorCall('setRenderRate', 0);
   if (state.speechAvailable) window.speechSynthesis.cancel();
   stopNeuralAudio();
   stopProgressTimer();
@@ -1771,6 +1813,10 @@ function stopSpeech(showState = true) {
   state.progress = 0;
   state.elapsedMs = 0;
   state.ended = false;
+  state.neuralResumeOffset = 0;
+  state.neuralCursor = 0;
+  state.neuralSentence = '';
+  state.neuralAnchorSentence = '';
   if (showState) {
     syncPlayingClasses();
     syncPlayerUI();
@@ -1857,12 +1903,17 @@ function syncPlayerUI() {
     els.playBtn.classList.toggle('is-loading', state.isTtsLoading);
     els.playBtn.setAttribute(
       'aria-label',
-      state.isSpeaking ? t('pause') : t('playStory', { title: state.current?.title || t('playerIdleTitle') })
+      state.isSpeaking || state.isTtsLoading
+        ? t('pause')
+        : t('playStory', { title: state.current?.title || t('playerIdleTitle') })
     );
   }
   if (els.prevBtn) els.prevBtn.disabled = !state.current;
   if (els.nextBtn) els.nextBtn.disabled = !state.current;
-  if (els.stopBtn) els.stopBtn.disabled = !state.current || (!state.isSpeaking && !state.isPaused);
+  if (els.stopBtn) {
+    els.stopBtn.disabled =
+      !state.current || (!state.isSpeaking && !state.isPaused && !state.isTtsLoading);
+  }
   if (els.speedBtn) els.speedBtn.textContent = `${formatRate(state.rate)}×`;
 
   const statusKey = state.isSpeaking
@@ -1917,7 +1968,7 @@ function applyRate(value, announce = true) {
   prefs.rates[state.lang] = state.rate;
   savePrefs();
   syncRateUI();
-  if (announce && (state.isSpeaking || state.isPaused)) showToast(t('speedNext'));
+  if (announce && (state.isSpeaking || state.isPaused || state.isTtsLoading)) showToast(t('speedNext'));
 }
 
 function cycleRate() {
@@ -1933,7 +1984,7 @@ function applyVoice(uri) {
     state.neuralVoice = voice;
     prefs.neuralVoice = voice;
     savePrefs();
-    if (state.isSpeaking || state.isPaused) showToast(t('voiceNext'));
+    if (state.isSpeaking || state.isPaused || state.isTtsLoading) showToast(t('voiceNext'));
     return;
   }
   state.voiceByLang[state.lang] = value;
@@ -1943,7 +1994,7 @@ function applyVoice(uri) {
   savePrefs();
   populateVoiceSelect();
   renderOfflineVoice();
-  if (state.isSpeaking || state.isPaused) showToast(t('voiceNext'));
+  if (state.isSpeaking || state.isPaused || state.isTtsLoading) showToast(t('voiceNext'));
 }
 
 function testVoice() {
@@ -1955,7 +2006,7 @@ function testVoice() {
     showToast(t('noSpeech'), 'error');
     return;
   }
-  if (state.isSpeaking || state.isPaused) {
+  if (state.isSpeaking || state.isPaused || state.isTtsLoading) {
     showToast(t('testBlocked'), 'warning');
     return;
   }
@@ -1983,7 +2034,7 @@ function testVoice() {
 }
 
 async function testNeuralVoice() {
-  if (state.isSpeaking || state.isPaused) {
+  if (state.isSpeaking || state.isPaused || state.isTtsLoading) {
     showToast(t('testBlocked'), 'warning');
     return;
   }
@@ -2198,7 +2249,7 @@ function toggleOfflineVoice() {
       showToast(t('ttsNoVoices'), 'warning', 6000);
       return;
     }
-    if (state.isSpeaking || state.isPaused) stopSpeech();
+    if (state.isSpeaking || state.isPaused || state.isTtsLoading) stopSpeech();
     setEngine('system');
     showToast(t('voiceNext'));
     return;
@@ -2209,19 +2260,27 @@ function toggleOfflineVoice() {
     return;
   }
 
-  if (state.isSpeaking || state.isPaused) stopSpeech();
+  if (state.isSpeaking || state.isPaused || state.isTtsLoading) stopSpeech();
   setEngine('ninada');
   showToast(t('studioVoiceHint'), 'info', 5200);
 }
 
 async function speakNeuralArticle(token) {
   if (token !== state.token) return;
-  const anchorStart = Math.min(state.chunkIndex, state.chunks.length);
-  const remaining = state.chunks.slice(anchorStart).join(' ').trim();
+  const speechText = state.speechText || '';
+  let baseOffset = clamp(Number(state.neuralResumeOffset) || 0, 0, speechText.length);
+  while (baseOffset < speechText.length && /\s/.test(speechText[baseOffset])) baseOffset += 1;
+  const remaining = speechText.slice(baseOffset).trim();
   if (!remaining) {
     finishArticle(token);
     return;
   }
+  state.neuralResumeOffset = baseOffset;
+  state.neuralCursor = baseOffset;
+  state.neuralSentence = '';
+  state.neuralAnchorSentence = '';
+  const firstSentence =
+    window.ONSpeechText?.splitSentences?.(remaining)?.[0] || remaining.slice(0, 140);
 
   state.isTtsLoading = true;
   state.isSpeaking = false;
@@ -2229,6 +2288,7 @@ async function speakNeuralArticle(token) {
   state.neural.loaded = 0;
   state.neural.total = 0;
   state.neural.cached = false;
+  anchorCall('setRenderRate', 10);
   syncPlayingClasses();
   syncPlayerUI();
   renderOfflineVoice();
@@ -2300,7 +2360,9 @@ async function speakNeuralArticle(token) {
         state.isSpeaking = true;
         state.isPaused = false;
         state.progressStartedAt = performance.now() - state.elapsedMs;
-        const chunkText = state.chunks[state.chunkIndex] || remaining;
+        const chunkText = state.neuralSentence || firstSentence;
+        state.neuralAnchorSentence = chunkText;
+        anchorCall('setRenderRate', 30);
         anchorCall('startChunk', { text: chunkText, lang: state.lang, rate: state.rate });
         anchorCall('showCta', false);
         startProgressTimer(token);
@@ -2314,15 +2376,26 @@ async function speakNeuralArticle(token) {
         if (token !== state.token) return;
         const count = Number(clause?.count) || 0;
         if (!count) return;
-        const span = Math.max(1, state.chunks.length - anchorStart);
-        const offset = Math.min(span - 1, Math.max(0, Math.floor((clause.index / count) * span)));
-        const target = anchorStart + offset;
-        if (target === state.anchorChunkIndex) return;
-        state.anchorChunkIndex = target;
-        state.chunkIndex = target;
+        const sentence = typeof clause?.sentence === 'string' ? clause.sentence : '';
+        if (!sentence) return;
+        let abs = baseOffset + (Number(clause?.offset) || 0);
+        if (speechText.slice(abs, abs + sentence.length) !== sentence) {
+          const found = speechText.indexOf(sentence, baseOffset);
+          if (found >= 0) abs = found;
+        }
+        if (abs < baseOffset || abs >= speechText.length) abs = baseOffset;
+        state.neuralCursor = abs;
+        state.neuralResumeOffset = abs;
+        state.neuralSentence = sentence;
+        state.chunkIndex = chunkIndexAtOffset(abs);
+        // OnClause can run just before onStart for the first chunk; onStart
+        // picks up neuralSentence, so only move the anchor while speaking.
+        if (!state.isSpeaking) return;
+        if (sentence === state.neuralAnchorSentence) return;
+        state.neuralAnchorSentence = sentence;
         anchorCall('finishChunk');
         anchorCall('startChunk', {
-          text: state.chunks[target] || '',
+          text: sentence,
           lang: state.lang,
           rate: state.rate,
         });
@@ -2450,7 +2523,7 @@ function bindEvents() {
     if (!button) return;
     const nextFilter = button.dataset.filter;
     if (nextFilter === state.filter) return;
-    if (state.isSpeaking || state.isPaused) stopSpeech();
+    if (state.isSpeaking || state.isPaused || state.isTtsLoading) stopSpeech();
     state.filter = nextFilter;
     state.shown = PAGE_SIZE;
     state.current = null;
@@ -2535,7 +2608,7 @@ function bindEvents() {
 
   window.setInterval(() => {
     if (state.loading) return;
-    if (state.isSpeaking || state.isPaused) return;
+    if (state.isSpeaking || state.isPaused || state.isTtsLoading) return;
     if (document.visibilityState !== 'visible') return;
     loadNews(state.lang, { quiet: true });
   }, AUTO_REFRESH_MS);

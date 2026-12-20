@@ -371,6 +371,9 @@ let shot = 'close';
 let shadow = null;
 
 let lastTime = 0;
+let lastRender = 0;
+let renderRate = 0;
+let renderCount = 0;
 let entranceStart = 0;
 let visible = true;
 let reducedMotion = false;
@@ -519,6 +522,8 @@ export async function mountAnchor(options = {}) {
         shot,
         studioMode,
         autoActions,
+        renderRate,
+        renderCount,
         rootX: +model?.position.x.toFixed(3),
         morphs: Object.fromEntries([...morphCurrent].map(([k, v]) => [k, +v.toFixed(3)])),
         arms: Object.fromEntries(
@@ -1058,10 +1063,17 @@ function currentTimelineIndex() {
 
 function tick(now) {
   if (!renderer || disposed) return;
+  if (!visible || document.hidden) return;
+  // The reader and studio lower this while a neural voice is loading or
+  // synthesising. Software WebGL (and low-end GPUs) otherwise take CPU time
+  // away from the WASM worker, which stretches first-audio latency and makes
+  // synthesis fall behind playback. 0 keeps the normal display-rate loop.
+  if (renderRate > 0) {
+    if (lastRender && now - lastRender < 1000 / renderRate - 0.5) return;
+    lastRender = now;
+  }
   const dt = lastTime ? Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000)) : 0.016;
   lastTime = now;
-
-  if (!visible || document.hidden) return;
 
   const time = now / 1000;
   updateAction(time, dt);
@@ -1089,6 +1101,7 @@ function tick(now) {
 
   updateMorphs(dt);
   renderer.render(scene, camera);
+  renderCount += 1;
 }
 
 /* --------------------------------------------------------------------------
@@ -1532,6 +1545,11 @@ export function getAction() {
   return actionName;
 }
 
+export function setRenderRate(fps) {
+  renderRate = Math.max(0, Number(fps) || 0);
+  lastRender = 0;
+}
+
 export function setLanguage(code) {
   if (code) language = code;
 }
@@ -1564,6 +1582,7 @@ const api = {
   getShot,
   getAction,
   setLanguage,
+  setRenderRate,
   showCta,
   isReady,
   get ready() {

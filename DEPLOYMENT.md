@@ -15,6 +15,7 @@ The only moving part is the snapshot workflow: a scheduled GitHub Action fetches
 | `index.html` | Main reader | yes |
 | `studio.html` | Full-screen broadcast studio | yes |
 | `assets/` | JavaScript, CSS, 3D model, BGM, icons | yes |
+| `coi-serviceworker.js` | Adds COOP/COEP/CORP headers on static hosting so ONNX Runtime Web can use threaded WASM; reloads once with a guard | yes (needed for threaded speech; the voice still works without it) |
 | `data/news-<lang>.json` | Scheduled news snapshots | yes |
 | `data/fallback-<lang>.json` | Last-resort offline briefings | yes |
 | `feeds.json` | Feed list used by the server and the workflow | yes |
@@ -107,13 +108,14 @@ A quick command-line smoke test:
 ```bash
 BASE="https://<user>.github.io/<repo>"
 
-for path in / /studio.html /assets/app.js /assets/studio.js /assets/speech-text.js \
+for path in / /studio.html /coi-serviceworker.js /assets/app.js /assets/studio.js \
+            /assets/speech-text.js /assets/tts-worker.js /assets/neural-tts.js \
             /assets/on_news_bgm.flac /data/news-ta.json /data/fallback-ta.json; do
   printf '%s  %s\n' "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$path")" "$path"
 done
 ```
 
-Every path should return `200`. If `studio.html` or the assets return `404`, check the Pages branch/folder setting and filename case (GitHub Pages is case-sensitive).
+Every path should return `200`. If `studio.html`, `coi-serviceworker.js`, or the assets return `404`, check the Pages branch/folder setting and filename case (GitHub Pages is case-sensitive). In a browser console, after the page's one-time reload on first visit, check `crossOriginIsolated` (should be `true` when the browser supports service workers and COEP `credentialless`).
 
 Check the media type:
 
@@ -275,7 +277,8 @@ If a deploy looks stale:
 - [ ] Pages source is **Deploy from a branch**, branch `main`, folder **/ (root)**.
 - [ ] `.nojekyll` exists at the repository root.
 - [ ] `index.html` and `studio.html` return `200`.
-- [ ] `assets/app.js`, `assets/studio.js`, `assets/speech-text.js`, `assets/female_model.glb`, `assets/male_model.glb`, and `assets/on_news_bgm.flac` return `200`.
+- [ ] `coi-serviceworker.js` returns `200` and, after the guarded reload, the page reports `crossOriginIsolated === true` on a supported browser (threaded speech).
+- [ ] `assets/app.js`, `assets/studio.js`, `assets/speech-text.js`, `assets/tts-worker.js`, `assets/neural-tts.js`, `assets/female_model.glb`, `assets/male_model.glb`, and `assets/on_news_bgm.flac` return `200`.
 - [ ] `data/news-<lang>.json` exists for all eight languages.
 - [ ] The BGM response is an audio MIME type, not `application/octet-stream`.
 - [ ] The site works at the project URL (`/<repo>/`), not just at a domain root.
@@ -413,11 +416,11 @@ curl -sI https://<user>.github.io/<repo>/assets/on_news_bgm.flac
 ## 13. Security and hosting notes
 
 - GitHub Pages serves **public files**, including `server.py`, `feeds.json`, and the `tools/` scripts. Never commit API keys, stream keys, `.env` files, or private data. The studio's YouTube key belongs in `tools/stream.sh`'s environment or a local secret store, never in the repository.
-- GitHub Pages does **not** let you set custom response headers, so the CSP and security headers in `server.py` do not apply in production. If you need a CSP, HSTS, or `X-Frame-Options`, put Cloudflare or another proxy in front.
+- GitHub Pages does **not** let you set custom response headers, so the CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, and `X-Frame-Options` headers from `server.py` do not apply in production. For speech threading, the static pages load `coi-serviceworker.js`, which adds `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: credentialless`, and `Cross-Origin-Resource-Policy: same-origin` to same-origin responses from within the page; this enables `SharedArrayBuffer` and ONNX Runtime Web's threaded WASM build. Browsers without service-worker or COEP `credentialless` support stay on the single-threaded WASM path. If you need a full CSP, HSTS, or `X-Frame-Options`, put Cloudflare or another proxy in front.
 - There is no server-side code on Pages. The `/api/news` path is expected to 404; the front end falls back to snapshots.
 - On a first visit with no saved language, the main page makes one HTTPS request to `ipwho.is` to map the visitor's region to a channel. The visitor's IP is necessarily visible to that service, as with any external request. Add `?geo=0` to opt out; a saved manual choice skips the lookup entirely.
 - If you put a proxy or CSP in front of Pages, allow `https://ipwho.is` in `connect-src` or the lookup silently falls back to the browser language.
-- The default studio voice makes two external requests. The engine version check goes to `https://data.jsdelivr.com` and the engine/module to `https://cdn.jsdelivr.net`; if either is blocked, the vendored copy in `assets/vendor/ninada/` is used instead, so the voice still works. Model files come from `https://huggingface.co` (and its `*.huggingface.co` / `*.hf.co` CDN hosts) on first play and are cached by the browser. Add these to `connect-src`, and allow `'wasm-unsafe-eval'` in `script-src` plus `worker-src blob:` and `media-src blob:`, or the voice cannot start. The vendored runtime also needs `assets/vendor/ninada/ort/*.wasm` served as `application/wasm`.
+- The default studio voice makes two external requests. The engine version check goes to `https://data.jsdelivr.com` and the engine/module to `https://cdn.jsdelivr.net`; if either is blocked, the vendored copy in `assets/vendor/ninada/` is used instead, so the voice still works. Model files come from `https://huggingface.co` (and its `*.huggingface.co` / `*.hf.co` CDN hosts) on first play and are cached by the browser in CacheStorage (`on-ninada-models-v1`). Synthesised sentence audio is cached locally in IndexedDB (`on-ninada-audio-v1`, Int16 PCM, 24 MB / 600-entry LRU cap); no story text is sent to a third party. Add the model hosts to `connect-src`, and allow `'wasm-unsafe-eval'` in `script-src` plus `worker-src blob:` and `media-src blob:`, or the voice cannot start. The vendored runtime also needs `assets/vendor/ninada/ort/*.wasm` served as `application/wasm`.
 - To avoid third-party requests entirely, keep the vendored engine, self-host the two model files (per language and tier), and point `assets/tts-worker.js` at them. Or set every channel to **Use device voice**.
 - The RSS feeds are fetched by GitHub Actions runners, not by visitors. Preview images are loaded from publisher CDNs with `referrerpolicy="no-referrer"`.
 - `studio.html` is marked `noindex`; the main page is indexable. Add `robots.txt` or a sitemap if you want more control.
@@ -471,5 +474,6 @@ The build in this repository was verified with Python's static server and Firefo
 - No horizontal overflow at 1600×900 or 390×844; the operator panel fits both.
 - At 500×758 and 500×560 the studio panel scrolls to every section, and the wall screen plus next card stay visible. At 500×560 the main-page voice settings popover stays fully on-screen.
 - Live mode (`server.py`) serves `/api/news` and `/api/health` for all eight languages.
+- TTS speed pass (2026-12-19): live `server.py` sends COOP `same-origin` and COEP `credentialless`; static hosting reaches cross-origin isolation through `coi-serviceworker.js` (one guarded reload, guard cleared on success, no service worker registered on live `server.py`). Headless Firefox reported `crossOriginIsolated === true` and `SharedArrayBuffer` available on both. The mobile tier applies Ninada's `singleThread` window tune, and the IndexedDB sentence cache replays cached sentences in ~65–75 ms without loading the engine or model, matching the original PCM within 16-bit quantisation.
 
 The workspace has no Git binary, so the changes are not committed here. Commit and push from a machine with Git to publish.

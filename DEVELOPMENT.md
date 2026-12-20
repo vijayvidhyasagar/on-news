@@ -4,7 +4,7 @@
 >
 > **Status:** working prototype with a multilingual news reader, a procedural 3D anchor, a full-screen streaming studio, and both live-server and static GitHub Pages deployments.
 >
-> **Last updated:** 2026-12-18
+> **Last updated:** 2026-12-20
 >
 > **Naming:** ON stands for **Open News Network**. Visible copy, channel labels, and internal identifiers all use the ON namespace: `on.lang`, `on.theme`, `on.player.preferences.v1`, `on-studio-voices`, `on.anchor.autostart`, `ON_LANGUAGES`, `ON_LANGUAGE_ORDER`, `window.__onAnchor`, `ONHandler`, and the `on-*` tooling names.
 
@@ -176,6 +176,9 @@ Both servers can run at the same time. Static mode skips `/api/news` and reads `
 | C36 | 2026-12-17 | S-class reader redesign ("The Signal Room") | New `assets/s-class.css` broadcast-observatory skin on a strict 60-30-10 palette, dark console panels in both themes, scroll-progress signal spine, bento news mosaic, default dark theme, verified across themes, breakpoints, and eight languages |
 | C37 | 2026-12-17 | Production-readiness QA pass | End-to-end reader/static/edge/offline/responsive/contrast verification; settings dialog focus + Escape, 24px tap targets, AA text contrast in both themes, light hero accent and dock opacity |
 | C38 | 2026-12-18 | Selectable anchor models | Female default and male avatar GLBs, runtime model swapping with state preservation, reader preference and settings select, studio Presenter select and URL restore |
+| C39 | 2026-12-19 | Complete-sentence Ninada playback | Worker splits with the shared splitter, protects periods from the engine, buffers all PCM per sentence into one buffer; reader/studio keep dotted tokens intact and continuous intra-sentence audio; player lookahead flush-timer fix |
+| C40 | 2026-12-19 | TTS speed on low-end devices | Threaded WASM under COOP/COEP (live headers + static COI service worker), mobile-tier `singleThread` streaming window tune, persistent Int16 sentence-audio cache in IndexedDB with LRU caps and cache-hit engine bypass |
+| C41 | 2026-12-20 | Complete read audit and playback fixes | Short-sentence grouping, sentence-offset pause/resume of only the interrupted group, audible-start clause callbacks, voice-load dedupe/cancellation, studio `chunkSpeaking` progress/staging, balanced long-sentence splits, anchor render-rate cap; real-model reader/studio, all-language, reload-persistence, and 390 px layout checks |
 
 ---
 
@@ -1608,6 +1611,134 @@ Firefox 160.0 (headless) was driven through Marionette against `?static=1&autopl
 
 ---
 
+### C39 — Complete-sentence Ninada playback and dotted-token protection
+
+**Goal:** make the default Ninada voice read each sentence as one continuous utterance instead of isolated 0.4–0.8 s streaming windows, and keep dotted tokens such as `T.V.K`, `U.S.`, `Dr.` and `p.m.` intact inside that sentence.
+
+**Root causes found by probing the real engine and worker**
+
+- Ninada's internal sentence/clause splitter treats periods in dotted tokens as boundaries, so `T.V.K` could become separate fragments (`T. V. K`) and clauses. The page chunkers already used `assets/speech-text.js`, but the worker sent raw text straight to `voice.stream()`, bypassing that protection.
+- The worker forwarded every engine streaming window immediately. On this 2-core AMD A4-4350B, mobile WASM synthesis runs around 2.4–3.1× slower than real time and studio around 6.4–7.7×, so each ~0.4–0.8 s window arrived every ~1–3 s and playback ran dry after every window — perceived as word-by-word gaps.
+- `assets/neural-tts.js` only re-armed its flush interval when scheduling was blocked, not when a worker `done` arrived while chunks still sat behind the 8-second lookahead; queued audio could stall.
+
+**Changed**
+
+- **Shared splitting inside the worker (`assets/tts-worker.js`):** imports `./speech-text.js` (the helper exports on `globalThis` when `window` is absent, so it works in a module worker). `splitSentences()` cleans whitespace and delegates to `ONSpeechText.splitSentences()`, with a safe fallback.
+- **Period protection for the engine (`assets/tts-worker.js`):** `protectSentenceForEngine()` replaces every `.` with Ninada's `\uE000` marker. The engine runs its own splitting and restores the marker to `.` afterwards, so the model receives the complete original sentence as one block while commas/clause punctuation stay available to the engine as a safety valve for unusually long text.
+- **Per-sentence synthesis and PCM merge (`assets/tts-worker.js`):** `handleSpeak()` iterates sentences, calls `voice.stream()` on each protected sentence with `maxClauseChars` sized to the whole sentence (clamped 220–480 so very long sentences still fall back to the engine splitter), copies each PCM window (the engine may reuse its buffer), concatenates them with `concatPcm()`, and posts one transferred `Float32Array` per complete sentence with `index`, `clauseIndex`, `clauseCount`. Mobile tier sets `mobileWasmStreaming: true` (smaller low-memory streaming buckets; measured about 2.4× instead of 3.1× on the test machine). The private `_monolithicVocoder` shortcut is deliberately not used.
+- **Player scheduling fix (`assets/neural-tts.js`):** `pump()` now calls `armFlush(job)` whenever `pendingChunks` remain, including after the worker has posted `done`, so sentence buffers queued behind the 8 s lookahead are still scheduled as earlier audio plays. Completion still requires `workerDone` and no active sources.
+- **Reader/studio integration unchanged in shape:** the reader still sends the remaining article as one job; `onClause` maps sentence positions onto its existing chunks so the progress bar and anchor still advance, and `onClause` fires once per complete sentence buffer. The studio still calls `speak()` once per studio chunk and keeps its inter-chunk pause; any multiple sentences inside a chunk are queued contiguously and the promise resolves after them. Dotted tokens remain inside one sentence both in page chunking and in the engine input.
+- **Docs:** README and this guide describe the complete-sentence buffering, protected periods, playback-start tradeoff and slower-than-realtime sentence pauses.
+
+**Decisions and limitations**
+
+- **No extra startup prebuffer was added.** On this test machine synthesis is slower than playback, so a finite cushion only delays when playback catches up; buffering the whole article would delay start by minutes. Within a sentence playback is now continuous; pauses between sentences can remain on machines slower than real time while the next complete sentence renders. On hardware that synthesises faster than real time, the 8-second lookahead keeps successive sentences contiguous.
+- Playback now starts only after the first complete sentence is synthesized instead of after the first streaming window. This is the cost of guaranteeing no gaps inside a sentence; short news titles keep the initial wait modest.
+- The engine still splits some dialogue around `!`/`?` before a closing quote and can normalise the space (`"Really?" she asked.` → block text `"Really? " she asked.`; `"Watch out!" she shouted.` splits into two internal blocks). Because the worker merges all PCM from a sentence into one buffer before posting, there is no playback gap for it.
+- Audible output and OBS capture remain untested here (no audio device, real voice, OBS, Node, Chrome/Chromium or git).
+
+**Verification**
+
+- **Shared splitter:** `_speech_test.html` (with UTF-8 meta) passed sentence/chunk assertions for dotted tokens (`T.V.K`, `U.S.`, `U.K.`, `Dr.`, `p.m.`, `a.m.`, `Ph.D`, `M.K.`, `தி.மு.க.`, `பா.ஜ.க.`, `श्री.`), decimals, domains, initials, Tamil/Hindi dandas and all 1,062 bundled news/fallback articles across eight languages: **0 failures**.
+- **Protected engine splitting (`_engine_split_test.html`):** `buildStudioSentenceBlocks()` and `splitProsodicClauses()` returned every dotted token, decimal, domain, Tamil/Hindi abbreviation and long sentence as one intact block with the original periods restored; dialogue edge cases noted above were the only exceptions and merge without gaps in playback.
+- **Real worker + mobile model (`_worker_probe.html`, vendored engine 5.1.2):** `Party T.V.K can win. Dr. Rao left at 5 p.m.` produced exactly two complete-sentence buffers (`1.90 s`, `2.39 s`; `clauseCount: 2`), scheduled back to back by the fake audio context, with `OK=true`.
+- **Player timer (`_player_sched_test.html`):** 12 s + 5 s + 5 s chunks posted together scheduled at `0.05`, `12.06`, `17.07` (contiguous), all three `onClause` events fired, promise resolved, `OK=true`.
+- **Live `server.py` CSP end-to-end:** a page-spawned module worker against `http://127.0.0.1:8081/index.html` imported `speech-text.js`, the vendored engine and ORT under CSP, downloaded the mobile model with progress, posted `engine`/`ready`/`done`, and produced two complete-sentence buffers (`1.87 s`, `2.34 s`; `ok: true`).
+- **Reader/studio pages (static 8097 + live 8081):** both pages completed boot with 9 reader cards or current studio headline, `ONSpeechText` present, Neural Female/Male options listed (`ON Studio · Female/Male` in studio), female anchor canvas active with loader hidden, anchor Female/Male selectors present, and no error toasts (static reader showed only the expected saved-briefing notice).
+- **Benchmarks (same 2-core AMD A4-4350B):** mobile default 3.12× real time, mobile `mobileWasmStreaming` 2.42×; studio default 7.67×, studio `mobileWasmStreaming` 6.36×; monolithic flags measured for comparison only (mobile 1.91×, studio 4.53×) and not enabled.
+
+**Key files:** `assets/tts-worker.js`, `assets/neural-tts.js`, `assets/speech-text.js`, `assets/app.js`, `assets/studio.js`, `README.md`, `DEVELOPMENT.md`
+
+**Notes**
+
+- Temporary verification pages (`_split_test.html`, `_ninada_probe.html`, `_ninada_bench.html`, `_worker_probe.html`, `_engine_split_test.html`, `_player_sched_test.html`, `_speech_test.html`) were created at the project root during testing and removed afterwards; helper scripts and downloaded model files live under `/tmp/opencode`.
+- Changes remain uncommitted (no git available).
+
+---
+
+### C40 — TTS speed on low-end devices (no Rust)
+
+**Goal:** make the existing Ninada studio voice faster on low-end/older devices without changing model selection or breaking static GitHub Pages or live `server.py`. Rust migration was explicitly rejected: browser JS wrappers are not the bottleneck, the Python server does not run TTS, and Rust/WASM would face the same browser threading, SIMD and model-op constraints.
+
+**Changed**
+
+- **Cross-origin isolation on the live server (`server.py`):** all responses now send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`. This unlocks `SharedArrayBuffer`, so `assets/tts-worker.js` already runs ONNX Runtime Web with its threaded WASM build (up to 4 threads; 2 on the test 2-core machine). `credentialless` was chosen over `require-corp` because publisher images do not send CORP; cross-origin no-cors images still load without credentials, and Hugging Face / jsDelivr CORS fetches still work.
+- **Static-hosting isolation (`coi-serviceworker.js`, script tags in `index.html` and `studio.html`):** GitHub Pages cannot set response headers. A same-origin service worker adds COOP/COEP/CORP to same-origin GET responses and claims clients; the page script registers it and reloads once. The reload is guarded by `sessionStorage['on-coi-reload-attempted']` (cleared when isolation succeeds) so a browser that cannot apply headers through a service worker falls back to single-threaded WASM instead of reloading forever. On live `server.py`, `window.crossOriginIsolated` is already true, so the script does nothing and no service worker is registered. Cross-origin requests are never intercepted.
+- **Mobile-tier engine tune (`assets/tts-worker.js`):** when `tier === 'mobile'`, `voice.stream()` now passes `singleThread: true` alongside `mobileWasmStreaming: true`. In Ninada this selects the wider single-threaded vocoder steady bucket; it does not change which model or which device tier is selected. Desktop/studio tier options are unchanged.
+- **Persistent sentence audio cache (`assets/tts-worker.js`):** synthesised neural PCM is stored as 16-bit mono samples in IndexedDB database `on-ninada-audio-v1` (`audio` and `meta` stores), keyed by `v1|lang|gender|tier|rate|sentence`. Meta records carry size, sample rate, output tier, engine version/source and timestamps. The cache is capped at 24 MB / 600 entries and pruned least-recently-used (oldest `lastUsedAt`) on overflow; hits touch `lastUsedAt`. Klatt fallback output (`klatt_zero_dep` or `entry.fallback`) is never cached. When every sentence in a job is cached, the worker posts `engine`/`ready` metadata from the cache record and streams cached chunks without importing the engine, loading ONNX Runtime, downloading the model or creating a session. In a mixed job, cached sentences are replayed from Int16 and only missing sentences are synthesised and saved; the existing `engine`/`ready`/`chunk`/`done` contract and `clauseIndex`/`clauseCount` fields are unchanged, so `assets/neural-tts.js` needed no changes. Cache writes happen before the Float32 buffer is transferred and failures are ignored (private mode/full quota still plays audio).
+- **Model tiers unchanged:** `assets/neural-tts.js` `voiceTier()` still selects mobile for mobile UA / `deviceMemory <= 4` / `cores <= 4`, studio otherwise, and `?voiceTier=` still overrides. Both female and male model choices remain selectable and untouched.
+- **Docs:** README TTS section, files list, privacy note, this checkpoint, decisions and limitations updated.
+
+**Measured on the test machine (2-core AMD A4-4350B, mobile model, real worker)**
+
+- Baseline benchmark text (12 sentences, ~11 s audio): no COI / 1 thread ~2.41× real time; COI / 1 thread ~2.34×; COI / 2 threads ~1.86×; COI / 2 threads + engine `singleThread: true` ~1.76×; no COI / 1 thread + `singleThread: true` ~2.19×. The `singleThread` tune is therefore a small win even without COI and a further win with threads.
+- Worker probe (`_perf_probe.html`, two dotted-token sentences, fresh worker each run): cold synthesis + cache write ~14.5 s (no COI) / ~12.8 s (COI, 2 threads) with model and engine loading; a new worker replaying the same sentences from IndexedDB posted both chunks in ~65–75 ms (first chunk ~59–67 ms), emitted cached engine/ready metadata with no progress or model events, and matched the original PCM within 16-bit quantisation (max difference ~3.2e-5). Mixed job replayed the cached sentence and synthesised/cached only the new sentence.
+- Cache eviction probe (30 synthetic 1 MB meta entries + one real ~55 KB sentence): LRU prune removed the five oldest entries and left 26 entries / 25,054,912 bytes, under the 24 MiB cap, with matching `audio`/`meta` counts and the new sentence kept.
+- Cached player probe (two seeded cached sentences, fake `AudioContext`, real `neural-tts.js` + worker): `speak()` resolved in ~125 ms with `cancelled: false`, `fallback: false`, one `onStart`, one `onReady`, and two `onClause` events (`index 0/1`, `count 2`).
+
+**Verification**
+
+- `python3 -m py_compile server.py tools/build_snapshot.py tools/refresh_fallback.py`, `bash -n start.sh start-browser.sh tools/stream.sh`, and all `data/*.json` parse passed.
+- Live `server.py` (port 8082): `index.html` and `coi-serviceworker.js` returned COOP `same-origin`, COEP `credentialless`, the existing CSP and security headers; `/api/health` returned 200. Headless Firefox loaded the live reader with `crossOriginIsolated === true`, `SharedArrayBuffer` available, 9 cards, neural female/male options and no service-worker registration or error toasts.
+- Static `python3 -m http.server` (port 8097): headless Firefox loaded `index.html`; `coi-serviceworker.js` registered, reloaded the page once (`navigation.type === "reload"`), reported `crossOriginIsolated === true`, `SharedArrayBuffer` available, service-worker controller present, 9 cards, and the reload guard cleared after success. A blob worker created from the page also saw `crossOriginIsolated === true` and `SharedArrayBuffer`. A Wikimedia cross-origin image loaded under COI (`credentialless`). `studio.html` also became isolated and loaded its headline.
+- Real worker probes served by the non-COI test server (`8098`) and COI test server (`8091`, matching `server.py` headers) exhausted the cold/warm/mixed cache cases above; the worker accepted `singleThread` for the mobile tier and produced complete sentence buffers with dotted tokens intact.
+
+**Decisions and limitations**
+
+- **Rust rejected.** Browser JS wrappers are not the hot path, Python does not run TTS, and a Rust/WASM port would still face the same browser threading/SIMD/model-op constraints.
+- **WebGPU not enabled or verified.** Headless Firefox 162 here reports `navigator.gpu === false`, so WebGPU could not be exercised; the engine's existing WebGPU path remains available to capable desktop browsers through Ninada, but ON selects WASM. Full server-side pre-rendering was not added because there is no native ONNX Runtime/model rendering pipeline in this environment and it would require a larger architecture/storage/lipsync change.
+- **Isolation is best-effort.** Live mode always sends COOP/COEP; static mode depends on service workers and COEP `credentialless` support (HTTPS or localhost). Unsupported browsers simply stay single-threaded with the engine `singleThread` tune. Cross-origin publisher images still depend on their own availability; baseline publisher images did not load in this test environment even without COI, so only a Wikimedia image and Hugging Face CORS fetch were verified under `credentialless`.
+- **Cache trade-offs.** Sentence audio is local to the browser profile, uses Int16 (inaudible quantisation, half the space), persists across reloads, and can be evicted by the browser or cleared with site data. It is keyed by text/voice/tier/rate so a different rate or voice misses; engine version updates do not invalidate old cached audio. Cached full-article replay skips the engine/model entirely; first synthesis still needs the model and is still slower than real time on the test machine. Cache writes are fire-and-forget and never block playback.
+- Audible output, real voice devices, OBS capture, Chrome/Chromium, Node, and physical mobile devices remain untested here (no audio device, OBS, Node or Chrome in this environment).
+
+**Key files:** `server.py`, `coi-serviceworker.js`, `index.html`, `studio.html`, `assets/tts-worker.js`, `README.md`, `DEVELOPMENT.md`
+
+**Notes**
+
+- Temporary verification pages created during this checkpoint (`_thread_bench.html`, `_perf_probe.html`, `_evict_probe.html`, `_cached_player_probe.html`) were removed afterwards; helper test servers and the downloaded model files live under `/tmp/opencode` and were stopped/left outside the repo.
+- Changes remain uncommitted (no git available).
+
+### C41 — Complete read audit and playback fixes
+
+**Goal:** exercise the complete reading path in both the reader and the studio — real neural synthesis, full-article playback, pause/resume, speed, voice/language switches, cached replay, UI state, and phone-width layout — and fix every bug, lag, performance issue, or glitch found, while keeping both models, automatic/`?voiceTier=` selection, female/male voices, static GitHub Pages, and live `server.py` unchanged.
+
+**Bugs and friction fixed**
+
+- **Opening one-second clip followed by silence.** Many briefings start with a very short sentence (for example “From The Hindu.”) that produced a single ~1 s buffer while the next sentence was still synthesising, so playback stopped almost immediately on slower machines. `assets/tts-worker.js` `groupSentencesForSpeech(sentences, source)` now groups a sentence of 48 characters or fewer with the following sentence while the combined group stays within 220 characters, and sends one continuous PCM buffer per group. Audio inside the group is gapless; cache keys include the grouped text.
+- **Pause/resume repeated or skipped speech.** `onClause` used to fire when a buffer was queued (up to 8 seconds before it was audible), and the reader only knew coarse chunk indices, so pausing could resume from a chunk boundary unrelated to the sentence actually heard. The worker now attaches `sentence` and `sentenceOffset` to every `chunk`; `assets/neural-tts.js` delivers them with `onClause` only when the scheduled buffer actually starts, using a timer based on `when - ctx.currentTime`, and clears pending clause timers on stop/finish/fail. `assets/app.js` tracks the absolute position in `speechText` (`neuralResumeOffset`, `neuralCursor`, `neuralSentence`, `neuralAnchorSentence`, `chunkIndexAtOffset()`), maps it to the coarse progress chunk, gives the anchor the actual audible sentence group, and on Pause/Play resumes from the beginning of the interrupted group instead of the whole story or a later sentence. Offsets reset in `startArticle`, `finishArticle`, `handleSpeechFailure`, and `stopSpeech` and are preserved across pause. The dead `anchorChunkIndex` field was removed.
+- **Duplicate voice downloads/creation.** Concurrent voice requests for the same `lang:gender:tier` now share one promise (`voiceLoads`), cancellation is checked before creating an ONNX session, and a waiter retries once if a cancelled owner's shared load rejects with `'cancelled'` (for example, pause during initial model download followed by Play).
+- **Studio progress advancing before audio exists.** `assets/studio.js` now tracks `state.chunkSpeaking`, so the progress bar and hard-stop watchdog only advance while a chunk is actually producing audio, not while the model downloads or between chunks. Pausing during the initial ~1.1 s opening beat now stages the first story without starting speech; Play then starts it cleanly.
+- **Long-sentence split tails.** `assets/speech-text.js` `splitLongBuffer` uses a soft ceiling (`max + min(20, round(max * 0.12))`) and balances the split when the remainder would be a tiny tail, so chunks do not end with a stray word.
+- **Anchor render-rate cap.** `assets/anchor.js` gained `setRenderRate(fps)` (0 = uncapped/idle, 10 while the neural voice loads, 30 while speaking), applied on mount as well as on reader/studio transitions, so a software/low-end GPU does not render at full speed while WASM synthesis competes for CPU. `?anchorDebug=1` exposes `renderRate` and `renderCount` in the snapshot.
+- **Documentation:** README TTS/speech-cache/pause-resume sections updated to match the grouped worker messages, audit timings, render throttling, and staged studio behavior.
+
+**Measured and verified**
+
+- **Synthetic reader matrix (recording fake `AudioContext`, seeded sentence-group cache, `log.speed = 1`):** pass. Pause during group 0 reset to `Paused`/0%/0:00 and Play replayed both groups `[2.0, 2.4] s`; pause during group 1 replayed only `[2.4] s`; speed change while speaking showed “The new speed will apply from the next story.”, raised UI to `1.2×`, did not interrupt current audio, and the next story used rate-1.2 cache; voice switch mid-play showed the same notice with no interruption; Stop reset label/progress/time and disabled Stop; previous story used male cache; **Use device voice** with a stubbed `speechSynthesis` spoke all chunks with no neural sources; Auto-next advanced article 0 → article 1 at `1.2×`; zero console errors.
+- **Real model, reader (mobile model via test server, 2-core AMD A4-4350B, real worker + IndexedDB):** pause during initial model load held `Paused`, 0 sources, 0% progress, Stop enabled; Play resumed and produced the first real buffer after ~34.8 s. Full playback finished in ~73.5 s with two real buffers: 9.37 s (RMS 0.0986, peak 0.5181) and 11.13 s (RMS 0.1029, peak 0.5694), ended cleanly at `Briefing finished`/100%. Replaying the same story scheduled both cached buffers in 0.58 s and finished in 5.21 s under the fake context's 4× speed; IndexedDB held 2 entries of 449,664 and 534,144 bytes; zero errors.
+- **Reload persistence (`t_persist.py`, real navigation in one Firefox profile):** first run (synthetic seeded cache) scheduled in 160 ms and finished in 2.01 s; after a full page reload, replay scheduled both buffers in 298 ms and finished 100% in 2.16 s with matching durations and 2 IndexedDB entries; zero errors.
+- **All eight language channels (ta, en, hi, te, ml, kn, bn, mr):** language menu selection and localized rendering/headings/labels passed, the shared splitter produced the expected sentence/group counts (for example 3 sentences → 2 groups), cached playback scheduled all groups, pause stopped them and Play replayed all groups, playback reached 100%, and every page reported zero console errors.
+- **Real model, studio (mobile model, `?rate=1`, autoplay suppressed):** pause during the initial ~1.1 s staging window held `Paused` with 0 sources, 0 audio events, 0% progress, and hidden subtitles; Play resumed and produced the first buffer after ~33.0 s; the story completed in ~76.4 s with two real buffers of 8.33 s (RMS 0.1004, peak 0.5742) and 10.93 s (RMS 0.0976, peak 0.5656), `Story complete`, 100%, 2 cache entries; zero errors.
+- **Phone-width layout (390 × 844 same-origin iframe, because headless Firefox clamps direct `SetWindowRect` to 500 × 758):** reader had no horizontal overflow, the dock and its controls fit inside the viewport, the settings panel and controls fit, and the playing state still fit (Prev/Next are intentionally hidden at ≤390 px by existing CSS). Studio start overlay and Go live button fit inside the viewport, the overlay hid on start, and Play/Pause updated the status. Zero errors.
+- **Final static checks and smoke test (after the last source edit):** `python3 -m py_compile` passed for `server.py` and `tools/*.py`; `bash -n` passed for `start.sh`, `start-browser.sh`, and `tools/stream.sh`; all 17 JSON files (`data/*.json` + `feeds.json`) parsed. Headless Firefox loaded the current reader (cached two-group story: scheduled both buffers in 154 ms, Paused stopped both with 0% progress, Play replayed both groups, finished at 100%/`Briefing finished`, Stop disabled after finish) and studio (localized headline, Go live hid the curtain, Play/Pause set `Paused`/`Play`); zero console errors on both pages. Browser execution was the JS syntax check (no Node or standalone JS parser in this environment).
+
+**Limitations**
+
+- **No audible output.** The environment has no audio device and headless Firefox never resolves `AudioContext.resume()`, so real synthesis was verified through PCM buffer statistics (sample counts, RMS, peak, durations) and a recording fake `AudioContext` that preserves the worker's real message/scheduling contract. Headphones or speakers were not used.
+- **Browser coverage.** Chrome/Chromium, Node.js, Python `onnxruntime`/NumPy, and WebGPU are unavailable here; only headless Firefox with the vendored engine was exercised. OBS/YouTube ingest and physical mobile devices remain untested.
+- **Headless render timing is not representative.** Software compositing of the 3D anchor dominates the test machine (synthesis ran ~3.4–3.7× real time with the anchor visible versus ~2.0× with the anchor/UI hidden), and the headless render loop stayed around 3–4 fps regardless of the cap. `setRenderRate` is therefore an API-verified optimisation for real GPUs/low-end devices, not a measured speed-up in this headless environment.
+- **Timing harness caveat.** The fake `AudioContext` scales context time by its `speed` multiplier while `onClause` timers use real time, so pause/resume timing assertions use `speed = 1`; real-time checks were run with 4× only to shorten playback waits.
+- Real-world Wi-Fi/model-download variance, audio hardware glitches, and screen-reader behavior were not tested.
+- Changes remain uncommitted (no git repository or binary in the workspace).
+
+**Key files:** `assets/tts-worker.js`, `assets/neural-tts.js`, `assets/app.js`, `assets/studio.js`, `assets/anchor.js`, `assets/speech-text.js`, `README.md`, `DEVELOPMENT.md`
+
+**Notes**
+
+- Temporary test pages, harnesses, models, and test servers under `/tmp/opencode` were removed/stopped after verification; nothing test-only remains in the project folder.
+
+---
+
 ## 4. Architecture
 
 ### 4.1 High-level shape
@@ -1671,13 +1802,14 @@ browser → server.py → feeds.json → publisher RSS
 | --- | --- | --- |
 | `index.html` | Start-page shell | Hero, on-air panel, stories, queue, sources, player, settings, anchor stage |
 | `studio.html` | Broadcast shell | 16:9 stage, wall screen, overlays, start curtain, controls |
-| `assets/app.js` | Main reader | RSS fetch, rendering, queue, TTS, preferences, anchor bridge |
-| `assets/studio.js` | Broadcast controller | News load, scenes, wall screen, lower-thirds, layer visibility, optional feature engine, TTS, actions, keyboard, URL state |
-| `assets/anchor.js` | 3D presenter | Model load, lip sync, gestures, actions, shots, public API |
+| `coi-serviceworker.js` | Static-hosting cross-origin isolation | Adds COOP/COEP/CORP to same-origin GETs, claims clients, reloads once with a `sessionStorage` guard; no-op when `crossOriginIsolated` is already true |
+| `assets/app.js` | Main reader | RSS fetch, rendering, queue, TTS, sentence-offset pause/resume, preferences, anchor bridge |
+| `assets/studio.js` | Broadcast controller | News load, scenes, wall screen, lower-thirds, layer visibility, optional feature engine, TTS with `chunkSpeaking` progress/watchdog gating and staged pause, actions, keyboard, URL state |
+| `assets/anchor.js` | 3D presenter | Model load, lip sync, gestures, actions, shots, render-rate cap (`setRenderRate`), public API |
 | `assets/languages.js` | Registry + translations | Eight language entries, eight full `I18N` blocks, order |
-| `assets/speech-text.js` | Speech text segmentation | Sentence/abbreviation-aware splitting shared by the reader and studio |
-| `assets/neural-tts.js` | Studio-voice bridge | Worker lifecycle, `AudioContext` scheduling, progress/ready/clause callbacks, bounded resume |
-| `assets/tts-worker.js` | Speech worker | Ninada loader (CDN + vendored), ORT setup, CacheStorage model download, Klatt fallback, PCM streaming |
+| `assets/speech-text.js` | Speech text segmentation | Sentence/abbreviation-aware splitting shared by the reader, studio and speech worker; soft-ceiling, tail-balanced long-sentence splits |
+| `assets/neural-tts.js` | Studio-voice bridge | Worker lifecycle, `AudioContext` scheduling with 8 s lookahead, complete-sentence-group queue, audible-start progress/ready/clause callbacks carrying `sentence`/`sentenceOffset`, bounded resume |
+| `assets/tts-worker.js` | Speech worker | Ninada loader (CDN + vendored), ORT setup, CacheStorage model download, Klatt fallback, period protection, short-sentence grouping into PCM buffers with sentence/offset metadata, mobile-tier `singleThread` window tune, deduped/cancellable voice loads, and the IndexedDB grouped-audio cache with LRU pruning and all-cached engine bypass |
 | `assets/vendor/ninada/` | Vendored speech engine | Ninada 5.1.2 module, ONNX Runtime WASM, licence and provenance note |
 | `assets/styles.css` | Start-page design system | Themes, layout, player, anchor stage, responsive rules |
 | `assets/s-class.css` | "The Signal Room" S-class reader skin | Loaded after `styles.css`; 60-30-10 `--sc-*` tokens, console panels, spine, bento grid, responsive + language overrides |
@@ -1685,7 +1817,7 @@ browser → server.py → feeds.json → publisher RSS
 | `assets/female_model.glb` | Default avatar asset | ARKit blendshapes, 73 joints, no clips; extra `earring`/`haircut` nodes |
 | `assets/male_model.glb` | Optional male avatar asset | ARKit blendshapes, 73 joints, no clips; shared skeleton names |
 | `assets/favicon.svg` | Brand mark | Also used in README |
-| `server.py` | Live server | Static files, RSS fetch/normalise/cache, health, CSP |
+| `server.py` | Live server | Static files, RSS fetch/normalise/cache, health, CSP, COOP/COEP isolation headers |
 | `feeds.json` | Source configuration | Per-language feed lists and accents |
 | `data/news-*.json` | Live snapshots | Written by Actions |
 | `data/fallback-*.json` | Last-resort briefings | Committed, hand-refreshable |
@@ -1702,10 +1834,10 @@ browser → server.py → feeds.json → publisher RSS
 
 | Page | Scripts |
 | --- | --- |
-| `index.html` | `languages.js`, `speech-text.js`, and `app.js`, all `defer`, classic scripts |
-| `studio.html` | `languages.js` and `speech-text.js` classic, `studio.js` as `type="module"` |
+| `index.html` | `coi-serviceworker.js` classic (isolation helper), then `languages.js`, `speech-text.js`, and `app.js`, all `defer`, classic scripts |
+| `studio.html` | `coi-serviceworker.js` classic, then `languages.js` and `speech-text.js` classic, `studio.js` as `type="module"` |
 
-`anchor.js` is never loaded by a `<script>` tag. It is dynamically imported by `app.js` or `studio.js`, so a CDN failure cannot block first paint.
+`coi-serviceworker.js` runs before the page scripts. On a static host it registers the service worker and may reload the tab once; on `server.py` the page is already isolated, so it returns immediately and registers nothing. `anchor.js` is never loaded by a `<script>` tag. It is dynamically imported by `app.js` or `studio.js`, so a CDN failure cannot block first paint.
 
 ---
 
@@ -1864,10 +1996,16 @@ articleSpeechText(article)
     speakNeuralArticle()
       → import assets/neural-tts.js → Worker assets/tts-worker.js
       → download/cache the language model (progress callbacks)
-      → speak the remaining text as one streamed job
-      → onStart → anchor.startChunk({ text, lang, rate })
-      → onClause → map clause index onto chunk index → anchor.finishChunk/startChunk
+      → speak the text from neuralResumeOffset as one job
+      → worker splits sentences, groups short sentences (≤48 chars with the
+        next while the group stays ≤220 chars), protects periods, buffers each
+        group's PCM, and attaches sentence text + sentenceOffset
+      → onStart → anchor.startChunk({ text: first sentence group, lang, rate })
+      → onClause (when each group is actually audible, carrying sentence +
+        sentenceOffset) → update neuralCursor/neuralResumeOffset, map offset
+        to chunkIndexAtOffset(), and anchor.finishChunk/startChunk(sentence)
       → finish → anchor.finishChunk(); mark progress; auto-advance
+      → pause keeps neuralResumeOffset; Play resumes from that group's start
 
   device fallback (speechSynthesis):
     for each chunk:
@@ -1879,9 +2017,12 @@ articleSpeechText(article)
       onerror → retry once, then warn or fall back
 ```
 
-- Progress is character-based, so it stays meaningful across chunks. Ninada streams clauses, which are mapped back onto the sentence chunks.
-- The device path is entered by **Use device voice**, a device-voice pick, or `?engine=system`; a Ninada failure also falls through to it.
-- The anchor receives the same chunk text, so its mouth timeline matches the speech rather than approximating from the whole story.
+- Progress is character-based, so it stays meaningful across chunks. Ninada delivers one continuous PCM buffer per sentence group. Each `chunk` message carries `clauseIndex`/`clauseCount` plus the group's `sentence` text and `sentenceOffset` into the normalised job text; `assets/neural-tts.js` fires `onClause` from a timer tied to the buffer's scheduled `when`, so the reader's progress position and the anchor advance when audio actually starts, not up to 8 seconds early when it is queued. The worker removes periods from the engine's sight until after its own splitter, so dotted tokens stay inside one complete sentence.
+- `state.neuralResumeOffset` is the absolute offset in `state.speechText` of the group currently audible; `onClause` updates it and maps it to the coarse progress chunk via `chunkIndexAtOffset()`. `state.neuralSentence`/`state.neuralAnchorSentence` hold the actual group text so the 3D anchor and lip sync follow the audible sentence. Pause preserves the offset and Play restarts the job at that offset (replaying only the interrupted group); offsets reset in `startArticle`, `finishArticle`, `handleSpeechFailure`, and `stopSpeech`.
+- Because `chunk` messages can be queued behind the 8-second lookahead, `assets/neural-tts.js` arms its flush timer whenever chunks remain even after worker `done`, and clears pending clause timers on stop/wait failure/completion.
+- The device path is entered by **Use device voice**, a device-voice pick, or `?engine=system`; a Ninada failure also falls through to it. Device speech is still chunk-at-a-time with boundary sync.
+- Synthesised neural sentence groups are cached in IndexedDB (`on-ninada-audio-v1`, Int16 PCM, 24 MB / 600-entry LRU). An all-cached job posts cached engine/ready metadata and streams the stored PCM without loading the engine, runtime or model; a mixed job replays cached groups and only synthesises the missing ones. Klatt fallback audio is never cached.
+- The anchor receives the same sentence-group text, so its mouth timeline matches the speech rather than approximating from the whole story; while the neural voice loads it renders at a 10 fps cap, 30 fps while speaking, and uncapped when idle.
 
 ### 6.4 Autoplay and recovery
 
@@ -1967,6 +2108,7 @@ anchor.playAction('sporty');
 anchor.setModel('male');        // async swap; resolves true when active, false on failure
 anchor.getModel();              // 'female' | 'male'
 anchor.setShot('wide');          // close | medium | wide
+anchor.setRenderRate(30);        // 0 = uncapped/idle, 10 loading, 30 speaking
 anchor.setStudioMode(true);
 anchor.setAutoActions(true);
 anchor.setGreenScreen(true);
@@ -1999,8 +2141,9 @@ Add `?anchorDebug=1` to a page that mounts the anchor:
 ```js
 window.__onAnchor.api;        // same public API
 window.__onAnchor.snapshot(); // ready, speaking, paused, gesture, action, shot,
-                                 // studioMode, autoActions, rootX, morphs, arms,
-                                 // legs, world quaternions, screen positions
+                                 // renderRate, renderCount, studioMode, autoActions,
+                                 // rootX, morphs, arms, legs, world quaternions,
+                                 // screen positions
 window.__onAnchor.hold('pointRight'); // force a gesture
 window.__onAnchor.release();          // release it
 ```
@@ -2016,6 +2159,7 @@ window.__onAnchor.release();          // release it
 - **Shadow follows the root**, and must hide in green-screen mode.
 - **Reduced motion is respected** without removing all expression.
 - **Model swaps are atomic.** Keep the old model rendering until the replacement loads; never show the loading overlay during a runtime swap, and preserve placement, speech/gesture targets, and morph weights. Dispose stale or replaced geometry, materials, and textures.
+- **Render rate follows speech state.** `setRenderRate(fps)` caps animation frames (0 disables the cap) so a low-end GPU is not saturated while WASM synthesis runs; the reader and studio set 10 fps while the neural voice loads, 30 fps while speaking, and 0 when idle. Apply the current rate when mounting/syncing so a parent that mounted mid-state is not left uncapped.
 
 ---
 
@@ -2069,7 +2213,7 @@ Important fields in `state`:
 - `features` (one boolean per `FEATURE_KEYS` entry), `duckVolume`, `ducking`, `breaking`, `overrideSpeaking`, `overrideSpoken`, `overrideHeadline`, `overrideSource`, `overrideSummary`, `overrideTicker`, `overrideTopics`, `activeTopicId`, `brandName`, `brandTag`, `brandAccent`, `brandLogo`, `watermarkText`, `tickerSpeed`, `storyHold`, `template`, `subtitleStyle`, `look`, `qrText`, `qrNote`, `qrImage`, `sponsorText`, `sponsorImage`, `sponsorEvery`, `sponsorDuration`, `sponsorCount`, `sponsorActive`, `offlineTitle`, `offlineText`, and `offlineActive`.
 - Media-stage state: `videoStageActive`, `mediaStageMode` (`image`/`video`), `mediaStageTopicId`, `mediaStageTimer`, `mediaStageRemaining`, `mediaStageStartedAt`, `mediaStageSoundBlocked`, `mediaPresentTimer`, and `mediaPresentedTopicId` (the per-read one-presentation guard).
 - `started`, `paused`, `stories`, `index`, `source`, `token`.
-- `chunks`, `chunkIndex`, `chunkChars`, `storyChars`, `storyDuration`, `playElapsed`, `storyActive`, `silent`.
+- `chunks`, `chunkIndex`, `chunkChars`, `storyChars`, `storyDuration`, `playElapsed`, `storyActive`, `chunkSpeaking`, `silent`. `chunkSpeaking` is true only while a neural/device chunk is actually producing audio; progress and the hard-stop watchdog use it so model loading and inter-chunk gaps do not advance the estimate or trip the timer.
 - `speechAvailable`, `voices`, `voice`, `voiceByLang` (restored from `on-studio-voices`).
 - `chunkTimer` for the pause between chunks; `advanceTimer` for the gap before the next story; `sponsorTimer` for the bumper; `offlinePreviewTimer` for the offline preview.
 
@@ -2261,8 +2405,8 @@ rundown order/holds are intentionally not serialized.
 - On start, the curtain hides and `beginBroadcast()` plays `walkIn` when auto-actions are enabled.
 - `applyChrome()` calls `applyLayout()`, so the saved presenter/card framing is applied before the first frame and whenever the language or shot changes.
 - The ticker shows localized loading/empty copy immediately, then fills with the first 14 headlines as soon as the briefing loads, using two identical segments for a seamless loop.
-- After a short delay, the first story's lower-third appears and speech begins.
-- `startSpeech()` splits the story at the language's `maxChunk`, resolves the effective `speechRate()`, and speaks one chunk at a time. `onend` waits for the profile's short `pause`, then speaks the next chunk.
+- After a short delay, the first story's lower-third appears and speech begins. That opening beat stages the first story without starting synthesis; if the operator pauses during it, the story stays staged, no speech or progress starts, and Play begins it.
+- `startSpeech()` splits the story at the language's `maxChunk`, resolves the effective `speechRate()`, and speaks one chunk at a time. `onend` waits for the profile's short `pause`, then speaks the next chunk. The studio runs on the shared sentence splitter and worker sentence grouping; progress and the hard-stop watchdog advance only while `state.chunkSpeaking` is true (not during model loading or the gap between chunks), and the anchor render cap is raised from 10 fps while preparing to 30 fps once audio is speaking.
 - `speakChunk()` calls `showSubtitle(chunk)` when the chunk is queued and again on `onstart`; `finishStory()`, `cancelSpeech()`, pause, skip, and language changes call `hideSubtitle()`. The caption stays visible through the inter-chunk gap, matching the spoken chunk rather than a wall-clock estimate.
 - `renderStory()` updates the headline, summary, story number, next-up card, and `renderStoryScreen()`. The wall screen shows the source, story index, source initial, and photo at the photo's original aspect ratio (`object-fit: contain`); it keeps the branded fallback visible while a photo loads, hides it when the photo is displayed, and returns to it when the photo is missing, broken, unsafe, or disabled.
 - Pause hard-cancels speech and keeps `chunkIndex`; Play re-speaks that chunk. Native pause is used only for the main reader's offline audio.
@@ -2324,7 +2468,9 @@ The server sets a Content-Security-Policy for pages that allows:
 
 The `blob:` allowance is required by the studio voice and `GLTFLoader` (embedded textures). `'wasm-unsafe-eval'` is required by both ONNX Runtime and three.js. The vendored runtime also needs `assets/vendor/ninada/ort/*.wasm` served as `application/wasm`.
 
-If you put `server.py` behind a reverse proxy, preserve these headers or update them deliberately. GitHub Pages sets no CSP, so the same page may behave differently locally and in production when a CDN is blocked.
+Every response also carries `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: credentialless`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `X-Frame-Options: DENY`. The COOP/COEP pair makes the page cross-origin isolated so ONNX Runtime Web can use its threaded WASM build; `credentialless` lets cross-origin images load without CORP headers. On static GitHub Pages, `coi-serviceworker.js` adds the COOP/COEP/CORP headers to same-origin responses and performs one guarded reload; CSP headers are not present there.
+
+If you put `server.py` behind a reverse proxy, preserve the COOP/COEP and security headers as well as the CSP, or update them deliberately. GitHub Pages sets no CSP or isolation headers itself, so static mode relies on the service worker and browsers without that support stay on the single-threaded WASM path.
 
 ### 9.3 Streaming
 
@@ -2338,6 +2484,7 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 ### 9.4 Privacy and attribution
 
 - Static deployments fetch feeds from GitHub's runners, not from visitors' browsers.
+- Synthesised sentence audio and models stay in the visitor's browser (IndexedDB and CacheStorage); only the model download, the library version check, and optional geo lookup contact third parties.
 - Every story links back to its publisher.
 - Headlines and summaries remain the property of their publications.
 - The avatar model is **not** covered by the code licence. Verify redistribution rights before publishing.
@@ -2369,6 +2516,11 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 | D19 | Per-language speech baseline and chunk size | Indic voices clip and rush at English pace; clarity mattered more than one global speed | Keep one rate, bundle espeak WASM | Two pace concepts (operator multiplier × language baseline); English unchanged |
 | D20 | Voice preference in `localStorage`, pace in the URL | A voice URI is device-specific and would pollute a shareable studio URL; pace is a directable operator choice | Put both in the URL, put both in storage | The same URL can sound different on another machine; voice choices are per browser profile |
 | D21 | Ninada models from Hugging Face, cached in CacheStorage | Keeps the repository small and the voices current; one model per language and tier | Bundle every model, proxy them | Needs network on first play per language; CC-BY-4.0 attribution; cache can be cleared |
+| D22 | Complete-sentence worker buffers; no private monolithic vocoder flag | Guarantees continuous intra-sentence audio and keeps dotted tokens intact while respecting the engine's low-memory streaming windows | Forward each streaming window (word-by-word gaps on slow CPUs); enable `_monolithicVocoder` (private, higher memory); startup prebuffer | First audio waits for the first complete sentence; on CPUs slower than real time pauses can remain between sentences |
+| D23 | Cross-origin isolation for threaded WASM, best-effort | Threads cut synthesis time on multi-core machines; `SharedArrayBuffer` needs COOP/COEP | Stay single-threaded; require-corp; COI iframe (failed); WebGPU (unavailable here) | Live mode sends the headers directly; static mode needs a service worker, HTTPS/localhost, and COEP `credentialless` support; unsupported browsers stay single-threaded |
+| D24 | Persistent Int16 sentence-audio cache in IndexedDB | Replaying a story should not re-run inference for identical sentences; Int16 halves storage for inaudible quantisation | No cache; CacheStorage of WAV blobs; Float32 IndexedDB | 24 MB / 600-entry LRU cap; local to the browser profile; engine-version updates do not invalidate old audio; first synthesis still needs the model |
+| D25 | Group short sentences (≤48 chars) into the next group up to 220 chars; pause/resume restarts only the interrupted group | Avoids a one-second opening clip followed by silence and makes pause/resume faithful to what was heard without re-synthesising the whole story | Per-sentence buffers only; prebuffer a fixed duration; restart the whole job on Play | Cache keys use the grouped text; progress/anchor use `sentence`/`sentenceOffset` metadata; group boundaries depend on sentence lengths |
+| D26 | Audible-start `onClause`, render-rate cap, and `chunkSpeaking`-gated studio progress | UI updates must reflect audio that is actually playing, not buffers queued up to 8 s early; idle/loading rendering should not compete with WASM synthesis or advance timers | Keep queue-time callbacks and uncapped rendering | Clause callbacks rely on `AudioContext.currentTime`; progress/watchdog need an explicit speaking state; 30 fps cap trades some anchor smoothness for CPU on low-end GPUs |
 
 ---
 
@@ -2376,12 +2528,16 @@ If you put `server.py` behind a reverse proxy, preserve these headers or update 
 
 ### 11.1 Speech
 
-- The default studio voice is single-threaded on static hosts (no COOP/COEP), so the mobile model runs a few times slower than real time on low-end CPUs; the studio tier is slower still.
+- **Speed and threading:** the worker runs ONNX Runtime Web's threaded WASM build when the page is cross-origin isolated. Live `server.py` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`; static pages get the same headers from `coi-serviceworker.js`. On the 2-core test machine, mobile-tier synthesis improved from about 2.41× real time (no isolation, one thread) to about 1.86× with two threads and about 1.76× with threads plus the mobile `singleThread` window tune. Audio inside a sentence group is continuous because the worker buffers every sentence in the group before posting it, but on CPUs slower than real time playback can still catch up with synthesis and pause between groups while the next one renders. No startup prebuffer removes that permanently; buffering the whole article would delay playback by minutes. Headless software rendering makes measured synthesis slower (roughly 3.4–3.7× real time with the software-composited 3D anchor visible), which is why the anchor render-rate cap exists; its benefit on real GPUs was not measured here.
+- **Pause/resume granularity:** the reader restarts the sentence group that was audible when paused (a few words may repeat, never skip); the studio restarts the current studio chunk. The device-voice path also restarts the interrupted chunk.
+- **Audibility and browser coverage:** real audio output, OBS/YouTube ingest, and physical mobile devices were not tested in this environment (no audio device, OBS, or phone); verification used real worker PCM statistics plus a recording fake `AudioContext`, headless Firefox, and a 390 × 844 same-origin iframe for the phone layout. Chrome/Chromium and Node were unavailable.
+- **Clause timing caveat:** audible-start callbacks assume a real-time `AudioContext`; a test harness that scales the fake context clock must keep its speed at 1 when checking pause/resume timing.
+- Static isolation is best-effort. It requires service-worker support, a secure context (HTTPS or localhost), and a browser that accepts COEP `credentialless`; older browsers, `file:` pages, and service-worker-blocking modes stay single-threaded and still speak. If the page cannot become isolated, the `singleThread` mobile tune is still applied.
 - First play in a language downloads its model (about 22–28 MB). It is cached, but private windows and cleared storage download again.
-- Threads would speed inference up, but they need page-level COOP/COEP headers that GitHub Pages cannot set; a same-origin COI iframe was tried and did not become cross-origin isolated.
+- The sentence-audio cache is local to the browser profile and capped at 24 MB / 600 entries (LRU). A different voice, rate, tier or language misses the cache, engine-version updates do not invalidate old audio, and clearing site data or the browser's storage pressure can evict it. Klatt fallback audio is never cached.
 - If the engine module, the runtime, or the model cannot load, quality drops to Ninada's Klatt synth and then to the device voice.
 - The device voice still depends on the OS and browser. Chromium on Linux needs `--enable-speech-dispatcher`; headless Chromium commonly reports zero voices.
-- Device `boundary` events are inconsistent, so the device-voice path's lip sync can drift slightly; the studio-voice path resyncs per sentence.
+- Device `boundary` events are inconsistent, so the device-voice path's lip sync can drift slightly; the studio-voice path resyncs per sentence group.
 - The per-language baseline and shorter Tamil chunks improve device-voice cadence, but they cannot make espeak-ng sound neural. Voice quality still depends on which engines the OS exposes.
 - Voice preferences are saved per browser profile. A saved device `voiceURI` may not exist on another machine, in which case the studio falls back to the best-scored local voice; the studio voice choice is portable.
 
@@ -2906,6 +3062,7 @@ not test (especially real audio and OBS/RTMP).
 | Bare mode | `bare=1`, presenter only, no overlays or controls |
 | Briefing | The normalised list of stories for one language |
 | Chunk | A sentence-sized piece of text sent to the speech engine |
+| COI | Cross-origin isolation: COOP/COEP headers that enable `SharedArrayBuffer` and threaded WASM |
 | CTA | The **Tap to hear the anchor** recovery chip |
 | Fallback | `data/fallback-<lang>.json`, the last-resort offline briefing |
 | Gesture | An arm/hand pose defined by world-space bone directions |
@@ -2918,6 +3075,9 @@ not test (especially real audio and OBS/RTMP).
 | Studio voice | The default in-browser Ninada voice (female or male), as opposed to the device voice |
 | Model tier | `studio` (HiFi-GAN, ~28 MB) or `mobile` (iSTFTNet, ~22 MB) weights chosen by device capability |
 | Shot | Camera framing: `close`, `medium`, or `wide` |
+| Sentence group | One or more consecutive sentences buffered as one continuous PCM buffer by the worker; short sentences (≤48 chars) are grouped with the next up to 220 chars so playback does not start with a tiny clip |
+| Sentence audio cache | IndexedDB `on-ninada-audio-v1`: Int16 PCM per complete sentence group, LRU-capped, used to skip inference on replay |
+| Audible-start clause | `onClause` fired from a timer when a scheduled buffer actually starts playing, carrying the group text and its absolute offset for progress, anchor lip sync and pause/resume |
 | Snapshot | A static JSON briefing written by GitHub Actions |
 | Static mode | GitHub Pages or `?static=1`, reading snapshots instead of `/api/news` |
 | Studio | `studio.html`, the full-screen broadcast page |

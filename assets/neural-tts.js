@@ -118,8 +118,29 @@ function clearFlushTimer() {
   }
 }
 
-function scheduleChunk(job, pcm, sampleRate) {
+function clearClauseTimers(job) {
+  if (!job?.clauseTimers) return;
+  for (const timer of job.clauseTimers) clearTimeout(timer);
+  job.clauseTimers.clear();
+}
+
+function notifyClause(job, clause) {
+  if (activeJob !== job) return;
+  try {
+    job.onClause?.({
+      index: clause.clauseIndex,
+      count: clause.clauseCount,
+      sentence: clause.sentence,
+      offset: clause.sentenceOffset,
+    });
+  } catch {
+    /* UI callbacks must never break audio */
+  }
+}
+
+function scheduleChunk(job, chunk) {
   const ctx = ensureAudio();
+  const { pcm, sampleRate } = chunk;
   if (!pcm?.length) return;
   const buffer = ctx.createBuffer(1, pcm.length, sampleRate || 24000);
   buffer.copyToChannel(pcm, 0);
@@ -134,6 +155,20 @@ function scheduleChunk(job, pcm, sampleRate) {
     job.sources.delete(source);
     if (job.workerDone && job.sources.size === 0) finishJob(job);
   };
+  // Chunks are scheduled ahead of time (up to the lookahead window), but the
+  // UI/reader must only move to a sentence when it actually starts playing.
+  // Firing onClause at schedule time made the reader pause/resume skip the
+  // rest of the interrupted sentence and advanced the anchor early.
+  const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
+  if (delayMs <= 15) {
+    notifyClause(job, chunk);
+  } else {
+    const timer = setTimeout(() => {
+      job.clauseTimers.delete(timer);
+      notifyClause(job, chunk);
+    }, delayMs);
+    job.clauseTimers.add(timer);
+  }
   if (!job.started) {
     job.started = true;
     try {
@@ -148,15 +183,15 @@ function pump(job) {
   if (activeJob !== job) return;
   const ctx = ensureAudio();
   while (pendingChunks.length && nextStart - ctx.currentTime < MAX_LOOKAHEAD_SEC) {
-    const next = pendingChunks.shift();
-    scheduleChunk(job, next.pcm, next.sampleRate);
-    try {
-      job.onClause?.({ index: next.clauseIndex, count: next.clauseCount });
-    } catch {
-      /* UI callbacks must never break audio */
-    }
+    scheduleChunk(job, pendingChunks.shift());
   }
-  if (!pendingChunks.length) clearFlushTimer();
+  if (!pendingChunks.length) {
+    clearFlushTimer();
+  } else {
+    // Lookahead is full; keep a timer alive so queued sentences are scheduled
+    // even if the worker has already gone quiet (for example after `done`).
+    armFlush(job);
+  }
 }
 
 function armFlush(job) {
@@ -171,6 +206,7 @@ function armFlush(job) {
 }
 
 function finishJob(job) {
+  clearClauseTimers(job);
   if (activeJob === job) {
     activeJob = null;
     pendingChunks = [];
@@ -186,6 +222,7 @@ function finishJob(job) {
 }
 
 function failJob(job, error) {
+  clearClauseTimers(job);
   if (activeJob === job) {
     activeJob = null;
     pendingChunks = [];
@@ -255,6 +292,8 @@ function onWorkerMessage(event) {
       sampleRate: Number(message.sampleRate) || 24000,
       clauseIndex: Number(message.clauseIndex) || 0,
       clauseCount: Number(message.clauseCount) || 0,
+      sentence: typeof message.sentence === 'string' ? message.sentence : '',
+      sentenceOffset: Number(message.sentenceOffset) || 0,
     });
     pump(job);
     return;
@@ -268,6 +307,7 @@ function onWorkerMessage(event) {
   }
 
   if (message.type === 'cancelled') {
+    clearClauseTimers(job);
     if (activeJob === job) {
       activeJob = null;
       pendingChunks = [];
@@ -310,6 +350,7 @@ export async function speak(text, options = {}) {
     workerDone: false,
     clauses: 0,
     sources: new Set(),
+    clauseTimers: new Set(),
     fallback: false,
     onStart: options.onStart,
     onProgress: options.onProgress,
@@ -344,6 +385,7 @@ export function stop() {
   clearFlushTimer();
   const job = activeJob;
   if (!job) return;
+  clearClauseTimers(job);
   activeJob = null;
   worker?.postMessage({ type: 'cancel', id: job.id });
   for (const source of job.sources) {

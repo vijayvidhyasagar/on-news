@@ -573,6 +573,10 @@ const state = {
   storyDuration: 12,
   playElapsed: 0,
   storyActive: false,
+  // True only while the current chunk is actually producing audio. Loading
+  // the model or waiting for the next sentence must not advance the progress
+  // estimate or trip the end-of-story watchdog.
+  chunkSpeaking: false,
   silent: false,
   // The on-device studio voice is the default engine. `engine=system` restores
   // the device voice for a show, and picking a device voice in the panel does
@@ -2203,6 +2207,7 @@ function speakOverride() {
   state.playElapsed = 0;
   state.storyActive = true;
   state.overrideSpeaking = true;
+  state.chunkSpeaking = false;
 
   if (state.silent) {
     showSubtitle(state.chunks[0]);
@@ -3500,6 +3505,14 @@ async function mountAnchor() {
       fallbackModel: requested === 'male' ? 'female' : '',
     });
     state.anchor = api;
+    // Autoplay may start speech before the 3D anchor finishes loading; match
+    // the renderer's power-saving rate to the current voice state.
+    const rate = state.chunkSpeaking
+      ? 30
+      : state.storyActive && !state.paused && !state.silent && neuralActive()
+        ? 10
+        : 0;
+    anchorCall('setRenderRate', rate);
     api.setStudioMode(true);
     api.setLanguage(state.lang);
     api.setShot(state.shot);
@@ -3772,6 +3785,8 @@ function cancelSpeech() {
   state.testToken += 1;
   state.overrideSpeaking = false;
   state.neuralBlocked = false;
+  state.chunkSpeaking = false;
+  anchorCall('setRenderRate', 0);
   clearTimers();
   hideSubtitle();
   setDucking(false);
@@ -3802,6 +3817,7 @@ function prepareStorySpeech(story) {
   state.playElapsed = 0;
   state.storyActive = true;
   state.overrideSpeaking = false;
+  state.chunkSpeaking = false;
   return text;
 }
 
@@ -3841,6 +3857,8 @@ async function speakNeuralChunk(token) {
     return;
   }
 
+  state.chunkSpeaking = false;
+  anchorCall('setRenderRate', 10);
   const chunk = state.chunks[state.chunkIndex];
   const profile = speechProfile();
   // The caption appears while the first model download is still running, so a
@@ -3852,6 +3870,7 @@ async function speakNeuralChunk(token) {
   try {
     mod = await neuralModule();
   } catch {
+    if (token !== state.token || !state.storyActive) return;
     state.neural.supported = false;
     state.neural.ready = false;
     if (state.speechAvailable) {
@@ -3859,6 +3878,7 @@ async function speakNeuralChunk(token) {
       speakChunkDevice(token);
     } else {
       state.silent = true;
+      anchorCall('setRenderRate', 0);
       setStatus(strings().silent, true);
       anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
     }
@@ -3874,6 +3894,7 @@ async function speakNeuralChunk(token) {
       speakChunkDevice(token);
     } else {
       state.silent = true;
+      anchorCall('setRenderRate', 0);
       setStatus(strings().silent, true);
       anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
     }
@@ -3908,6 +3929,8 @@ async function speakNeuralChunk(token) {
       onStart: () => {
         if (token !== state.token) return;
         state.neuralBlocked = false;
+        state.chunkSpeaking = true;
+        anchorCall('setRenderRate', 30);
         clearTimeout(state.watchdog);
         showSubtitle(chunk);
         state.chunkChars = state.chunkIndex > 0
@@ -3918,7 +3941,9 @@ async function speakNeuralChunk(token) {
     });
 
     if (token !== state.token || result?.cancelled || !state.storyActive) return;
+    state.chunkSpeaking = false;
     anchorCall('finishChunk');
+    anchorCall('setRenderRate', 0);
     state.chunkIndex += 1;
     state.chunkChars = state.chunks.slice(0, state.chunkIndex).join(' ').length;
     // The studio's inter-sentence beat is kept so the read sounds like the
@@ -3937,6 +3962,8 @@ async function speakNeuralChunk(token) {
       // schedule, and retry from the next click or Play.
       state.neuralBlocked = true;
       state.silent = true;
+      state.chunkSpeaking = false;
+      anchorCall('setRenderRate', 0);
       setStatus(strings().blocked, true);
       showSubtitle(chunk);
       anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
@@ -3944,6 +3971,8 @@ async function speakNeuralChunk(token) {
     }
     state.neural.supported = false;
     state.neural.ready = false;
+    state.chunkSpeaking = false;
+    anchorCall('setRenderRate', 0);
     if (state.speechAvailable) {
       setStatus('Studio voice failed — using the device voice', true);
       speakChunkDevice(token);
@@ -3963,6 +3992,8 @@ function speakChunkDevice(token, retryWithoutVoice = false) {
     return;
   }
 
+  state.chunkSpeaking = false;
+  anchorCall('setRenderRate', 0);
   const chunk = state.chunks[state.chunkIndex];
   const profile = speechProfile();
   // Show the caption as soon as the chunk is queued. Some engines start
@@ -3982,6 +4013,7 @@ function speakChunkDevice(token, retryWithoutVoice = false) {
     if (token !== state.token || started || state.paused || !state.storyActive) return;
     // The engine never started: it is probably blocked by autoplay policy.
     state.silent = true;
+    state.chunkSpeaking = false;
     setStatus(strings().blocked, true);
     try {
       window.speechSynthesis.cancel();
@@ -3995,6 +4027,7 @@ function speakChunkDevice(token, retryWithoutVoice = false) {
   utterance.onstart = () => {
     if (token !== state.token) return;
     started = true;
+    state.chunkSpeaking = true;
     clearTimeout(state.watchdog);
     showSubtitle(chunk);
     anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
@@ -4012,6 +4045,7 @@ function speakChunkDevice(token, retryWithoutVoice = false) {
 
   utterance.onend = () => {
     if (token !== state.token) return;
+    state.chunkSpeaking = false;
     anchorCall('finishChunk');
     state.chunkIndex += 1;
     state.chunkChars = state.chunks.slice(0, state.chunkIndex).join(' ').length;
@@ -4033,6 +4067,7 @@ function speakChunkDevice(token, retryWithoutVoice = false) {
     const retryable = ['synthesis-failed', 'voice-unavailable', 'network', 'audio-busy'].includes(event.error);
     if (retryable && !retryWithoutVoice && state.voice) {
       // A named voice can fail while the browser default still works.
+      state.chunkSpeaking = false;
       anchorCall('finishChunk');
       clearTimeout(state.chunkTimer);
       state.chunkTimer = setTimeout(() => {
@@ -4043,6 +4078,7 @@ function speakChunkDevice(token, retryWithoutVoice = false) {
 
     // A broken voice should not stop the channel; continue silently.
     state.silent = true;
+    state.chunkSpeaking = false;
     setStatus(`${strings().blocked} (${event.error})`, true);
     showSubtitle(chunk);
     anchorCall('finishChunk');
@@ -4053,6 +4089,7 @@ function speakChunkDevice(token, retryWithoutVoice = false) {
     window.speechSynthesis.speak(utterance);
   } catch {
     state.silent = true;
+    state.chunkSpeaking = false;
     showSubtitle(chunk);
     anchorCall('startChunk', { text: chunk, lang: state.lang, rate: speechRate() });
   }
@@ -4063,6 +4100,8 @@ function finishOverrideSpeech(token) {
   state.storyActive = false;
   state.overrideSpeaking = false;
   state.overrideSpoken = true;
+  state.chunkSpeaking = false;
+  anchorCall('setRenderRate', 0);
   clearTimeout(state.watchdog);
   clearTimeout(state.chunkTimer);
   hideSubtitle();
@@ -4086,6 +4125,8 @@ function finishStory(token) {
   // A live override owns the broadcast; never schedule an advance underneath it.
   if (feature('override') && state.breaking) return;
   state.storyActive = false;
+  state.chunkSpeaking = false;
+  anchorCall('setRenderRate', 0);
   clearTimeout(state.watchdog);
   clearTimeout(state.chunkTimer);
   hideSubtitle();
@@ -4572,13 +4613,25 @@ async function beginBroadcast() {
   }
 
   if (state.autoActions) playAction('walkIn');
-  setStatus(state.silent ? strings().silent : strings().loading);
+  if (!state.paused) setStatus(state.silent ? strings().silent : strings().loading);
   setTimeout(() => {
     if (!state.started) return;
     // A restored `obreak=1` link opens straight into the override, so read that
     // instead of starting the first story underneath the banner.
     if (feature('override') && state.breaking) {
-      speakOverride();
+      if (!state.paused) speakOverride();
+      return;
+    }
+    if (state.paused) {
+      // Paused before the opening beat elapsed: stage the first story without
+      // speaking it. Play resumes from the top of this staged story.
+      const story = state.stories[0];
+      if (!story) return;
+      state.resumeAdvance = false;
+      state.index = 0;
+      renderStory(story, 0);
+      if (feature('rundown')) renderRundown();
+      prepareStorySpeech(story);
       return;
     }
     showStory(0);
@@ -4626,16 +4679,18 @@ function togglePause() {
       state.advanceTimer = null;
       state.resumeAdvance = true;
     }
+    // Bump the story token even when there is no device voice: the studio
+    // worker may be loading the model or rendering the first sentence, and an
+    // in-flight callback must never start audio while the channel is paused.
+    if (state.storyActive) state.token += 1;
+    state.testToken += 1;
+    state.chunkSpeaking = false;
+    clearTimeout(state.watchdog);
+    clearTimeout(state.chunkTimer);
     if (state.speechAvailable) {
       // speechSynthesis.pause() is unreliable: on several engines it keeps
       // speaking or refuses to resume. Hard-cancel instead and re-speak the
-      // current chunk when the operator presses Play. Bumping the token makes
-      // any in-flight onstart/onend callbacks inert.
-      if (state.storyActive) state.token += 1;
-      // Also invalidate a voice-check utterance, which is not part of a story.
-      state.testToken += 1;
-      clearTimeout(state.watchdog);
-      clearTimeout(state.chunkTimer);
+      // current chunk when the operator presses Play.
       try {
         window.speechSynthesis.cancel();
       } catch {
@@ -4645,11 +4700,13 @@ function togglePause() {
     // The studio worker keeps its model warm; cancelling just stops the
     // current sentence so resume can re-speak it.
     stopNeuralAudio();
+    anchorCall('setRenderRate', 0);
     hideSubtitle();
     setDucking(false);
     anchorCall('pause');
     setStatus('Paused');
   } else {
+    state.chunkSpeaking = false;
     if (state.resumeAdvance) {
       state.resumeAdvance = false;
       state.advanceTimer = setTimeout(() => nextStory(), 500);
@@ -4690,8 +4747,13 @@ function updatePlayButton() {
   els.ctrlPlay.textContent = state.paused ? 'Play' : 'Pause';
 }
 
+// The progress bar estimates speech time only while audio is actually
+// running. Model loading, first-sentence synthesis and the gap before the next
+// chunk are excluded so a slow CPU never reaches 100% (or trips the hard stop)
+// before the voice has started.
 function updateProgress() {
   if (!state.started || state.paused || !state.storyActive) return;
+  if (!state.silent && !state.chunkSpeaking) return;
   state.playElapsed += 200;
   const ratio = clamp(state.playElapsed / state.storyDuration, 0, 1);
   if (els.progress) els.progress.style.width = `${(ratio * 100).toFixed(1)}%`;

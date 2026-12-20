@@ -615,10 +615,16 @@ studio panel, and both are saved per channel.
   devices, 28 MB on desktop-class CPUs) from Hugging Face and caches it in the
   browser. Preload a channel by opening the studio once and starting a story, or
   by selecting each language in turn.
-- **Speed:** inference is single-threaded WASM on a static host (no COOP/COEP).
-  A 4-OCPU Ampere instance is comfortable; a two-core laptop runs a few times
-  slower than real time, which is fine because the studio streams sentence by
-  sentence. It does not block the 3D animation.
+- **Speed:** inference uses ONNX Runtime Web's threaded WASM build when the page
+  is cross-origin isolated (`server.py` sends COOP/COEP directly; static hosting
+  gets them from `coi-serviceworker.js`), and stays single-threaded otherwise.
+  On a 2-core test laptop with the mobile model, synthesis took about 1.76×
+  real time with isolation and two threads, about 2.41× without isolation. Each
+  sentence is synthesised through Ninada's `stream()` API and buffered whole
+  before playback, so there are no word gaps inside a sentence; on CPUs slower
+  than real time a pause can still remain between sentences while the next one
+  renders. Replaying cached sentences from IndexedDB takes milliseconds. A
+  4-OCPU Ampere instance is comfortable; it does not block the 3D animation.
 - **No voice at all:** if the model cannot load, the studio falls back to
   Ninada's built-in Klatt synthesizer, then to the device voice, and finally to
   a silent visual bulletin. It never freezes the rundown.

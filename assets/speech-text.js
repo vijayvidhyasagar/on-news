@@ -160,8 +160,13 @@
     // A sentence can still exceed the engine-safe limit. In that case split it
     // at a comma/semicolon when one sits in the second half of the window, so
     // the pause lands on a natural clause; otherwise use the last full word.
+    // Leave a little headroom before splitting so a sentence that only just
+    // crosses the target is not cut into a full chunk plus a tiny word tail,
+    // and balance the split when the remainder would otherwise be tiny.
+    const softMax = max + Math.min(20, Math.round(max * 0.12));
     const splitLongBuffer = () => {
-      while (buffer.length > max) {
+      while (buffer.length > softMax) {
+        const length = buffer.length;
         const head = buffer.slice(0, max);
         const clause = Math.max(
           head.lastIndexOf(', '),
@@ -173,6 +178,16 @@
           cut = nextSpace === -1 ? -1 : nextSpace;
         }
         if (cut <= 0) break;
+        const tail = length - cut;
+        const minTail = Math.max(24, Math.round(max * 0.3));
+        if (length <= max * 2 && tail < minTail) {
+          const mid = Math.floor(length / 2);
+          let balanced = buffer.lastIndexOf(' ', mid);
+          if (balanced < Math.max(40, Math.floor(max * 0.3))) {
+            balanced = buffer.indexOf(' ', mid);
+          }
+          if (balanced > 0 && balanced < length - 1) cut = balanced;
+        }
         chunks.push(buffer.slice(0, cut).trim());
         buffer = buffer.slice(cut).trim();
       }

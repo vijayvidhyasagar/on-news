@@ -447,6 +447,13 @@ class ONHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def end_headers(self) -> None:
+        # Cross-origin isolation unlocks SharedArrayBuffer, which lets ONNX
+        # Runtime Web use its threaded WASM build. `credentialless` keeps
+        # publisher images loading without requiring CORP/CORS headers that
+        # third-party CDNs do not send. Browsers without COI simply stay on
+        # the single-threaded WASM path.
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "credentialless")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("X-Frame-Options", "DENY")
